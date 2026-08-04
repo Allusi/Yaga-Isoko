@@ -1,0 +1,914 @@
+package com.example.data
+
+import android.util.Log
+import com.example.data.local.entity.ConversationEntity
+import com.example.data.local.entity.FriendRequestEntity
+import com.example.data.local.entity.MessageEntity
+import com.example.data.local.entity.UserEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class SupabaseService {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun syncUserToSupabase(user: UserEntity): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext false
+
+        val camelCaseJson = JSONObject().apply {
+            put("userId", user.userId)
+            put("name", user.name)
+            put("email", user.email)
+            put("phone", user.phone)
+            put("location", user.location)
+            put("bio", user.bio)
+            put("avatarUrl", user.avatarUrl)
+            put("accountType", user.accountType)
+            put("businessName", user.businessName)
+            put("businessCategory", user.businessCategory)
+            put("businessAddress", user.businessAddress)
+            put("businessHours", user.businessHours)
+            put("verified", user.verified)
+        }
+
+        val snakeCaseJson = JSONObject().apply {
+            put("user_id", user.userId)
+            put("name", user.name)
+            put("email", user.email)
+            put("phone", user.phone)
+            put("location", user.location)
+            put("bio", user.bio)
+            put("avatar_url", user.avatarUrl)
+            put("account_type", user.accountType)
+            put("business_name", user.businessName)
+            put("business_category", user.businessCategory)
+            put("business_address", user.businessAddress)
+            put("business_hours", user.businessHours)
+            put("verified", user.verified)
+        }
+
+        val baseUrl = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/users"
+
+        fun executeCall(urlStr: String, method: String, bodyStr: String, preferHeader: String? = null): Boolean {
+            val reqBuilder = Request.Builder()
+                .url(urlStr)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+                .addHeader("Content-Type", "application/json")
+            
+            if (!preferHeader.isNullOrEmpty()) {
+                reqBuilder.addHeader("Prefer", preferHeader)
+            }
+
+            val body = bodyStr.toRequestBody(jsonMediaType)
+            val request = when (method.uppercase()) {
+                "POST" -> reqBuilder.post(body).build()
+                "PATCH" -> reqBuilder.patch(body).build()
+                else -> reqBuilder.post(body).build()
+            }
+
+            return try {
+                client.newCall(request).execute().use { response ->
+                    val respCode = response.code
+                    val respBody = response.body?.string() ?: ""
+                    Log.d("SupabaseService", "syncUserToSupabase $method $urlStr [$respCode]: $respBody")
+                    response.isSuccessful || respCode in 200..299
+                }
+            } catch (e: Exception) {
+                Log.e("SupabaseService", "Error syncing user to Supabase ($method $urlStr): ${e.message}")
+                false
+            }
+        }
+
+        // Try Strategy 1: POST camelCase with resolution=merge-duplicates
+        if (executeCall(baseUrl, "POST", camelCaseJson.toString(), "resolution=merge-duplicates")) return@withContext true
+
+        // Try Strategy 2: POST camelCase with on_conflict=email
+        if (executeCall("$baseUrl?on_conflict=email", "POST", camelCaseJson.toString(), "resolution=merge-duplicates")) return@withContext true
+
+        // Try Strategy 3: POST snake_case with resolution=merge-duplicates
+        if (executeCall(baseUrl, "POST", snakeCaseJson.toString(), "resolution=merge-duplicates")) return@withContext true
+
+        // Try Strategy 4: POST snake_case with on_conflict=email
+        if (executeCall("$baseUrl?on_conflict=email", "POST", snakeCaseJson.toString(), "resolution=merge-duplicates")) return@withContext true
+
+        // Try Strategy 5: PATCH camelCase by email
+        if (user.email.isNotBlank()) {
+            val encodedEmail = java.net.URLEncoder.encode(user.email, "UTF-8")
+            if (executeCall("$baseUrl?email=eq.$encodedEmail", "PATCH", camelCaseJson.toString())) return@withContext true
+            if (executeCall("$baseUrl?email=eq.$encodedEmail", "PATCH", snakeCaseJson.toString())) return@withContext true
+        }
+
+        // Try Strategy 6: PATCH by userId / user_id
+        if (user.userId.isNotBlank()) {
+            val encodedUserId = java.net.URLEncoder.encode(user.userId, "UTF-8")
+            if (executeCall("$baseUrl?userId=eq.$encodedUserId", "PATCH", camelCaseJson.toString())) return@withContext true
+            if (executeCall("$baseUrl?user_id=eq.$encodedUserId", "PATCH", snakeCaseJson.toString())) return@withContext true
+        }
+
+        false
+    }
+
+    suspend fun signUpWithSupabaseAuth(email: String, pass: String, name: String = "", phone: String = ""): String? = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext null
+        val url = "${SupabaseConfig.url.trimEnd('/')}/auth/v1/signup"
+
+        val jsonBody = JSONObject().apply {
+            put("email", email)
+            put("password", pass)
+            if (name.isNotBlank() || phone.isNotBlank()) {
+                put("data", JSONObject().apply {
+                    if (name.isNotBlank()) put("full_name", name)
+                    if (name.isNotBlank()) put("name", name)
+                    if (phone.isNotBlank()) put("phone", phone)
+                })
+            }
+        }.toString()
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Content-Type", "application/json")
+            .post(jsonBody.toRequestBody(jsonMediaType))
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                val responseStr = response.body?.string() ?: ""
+                Log.d("SupabaseService", "SignUp Auth response code ${response.code}: $responseStr")
+                if (response.isSuccessful || response.code == 200 || response.code == 201) {
+                    val jsonObj = JSONObject(responseStr)
+                    val token = jsonObj.optString("access_token", "")
+                    if (token.isNotBlank()) {
+                        SupabaseConfig.accessToken = token
+                    }
+                    val userObj = jsonObj.optJSONObject("user")
+                    userObj?.optString("id") ?: jsonObj.optString("id")
+                } else {
+                    Log.e("SupabaseService", "Supabase auth signup failed code ${response.code}: $responseStr")
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error signing up with Supabase Auth: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun signInWithSupabaseAuth(email: String, pass: String): String? = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext null
+        val url = "${SupabaseConfig.url.trimEnd('/')}/auth/v1/token?grant_type=password"
+
+        val jsonBody = JSONObject().apply {
+            put("email", email)
+            put("password", pass)
+        }.toString()
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Content-Type", "application/json")
+            .post(jsonBody.toRequestBody(jsonMediaType))
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                val responseStr = response.body?.string() ?: ""
+                Log.d("SupabaseService", "SignIn Auth response code ${response.code}: $responseStr")
+                if (response.isSuccessful) {
+                    val jsonObj = JSONObject(responseStr)
+                    val token = jsonObj.optString("access_token", "")
+                    if (token.isNotBlank()) {
+                        SupabaseConfig.accessToken = token
+                    }
+                    val userObj = jsonObj.optJSONObject("user")
+                    userObj?.optString("id") ?: jsonObj.optString("id")
+                } else null
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error signing in with Supabase Auth: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun sendConversationToSupabase(conversation: ConversationEntity): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext false
+
+        fun buildConvJson(camel: Boolean): String {
+            return JSONObject().apply {
+                if (camel) {
+                    put("conversationId", conversation.conversationId)
+                    put("participantId", conversation.participantId)
+                    put("participantName", conversation.participantName)
+                    put("participantPhone", conversation.participantPhone)
+                    put("participantAvatar", conversation.participantAvatar)
+                    put("lastMessage", conversation.lastMessage)
+                    put("lastMessageTime", conversation.lastMessageTime)
+                } else {
+                    put("conversation_id", conversation.conversationId)
+                    put("participant_id", conversation.participantId)
+                    put("participant_name", conversation.participantName)
+                    put("participant_phone", conversation.participantPhone)
+                    put("participant_avatar", conversation.participantAvatar)
+                    put("last_message", conversation.lastMessage)
+                    put("last_message_time", conversation.lastMessageTime)
+                }
+            }.toString()
+        }
+
+        fun executeSend(camel: Boolean): Boolean {
+            val conflictCol = if (camel) "conversationId" else "conversation_id"
+            val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/conversations?on_conflict=%22$conflictCol%22"
+            
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Prefer", "resolution=merge-duplicates")
+                .post(buildConvJson(camel).toRequestBody(jsonMediaType))
+                .build()
+
+            return try {
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string()
+                    Log.d("SupabaseService", "Sync Conversation response code: ${response.code} body: $body")
+                    response.isSuccessful || response.code in 200..299
+                }
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        return@withContext executeSend(true) || executeSend(false)
+    }
+
+    suspend fun sendMessageToSupabase(message: MessageEntity, conversation: ConversationEntity? = null): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext false
+
+        fun buildConvJson(camel: Boolean): String {
+            return JSONObject().apply {
+                if (camel) {
+                    put("conversationId", message.conversationId)
+                    if (conversation != null) {
+                        put("participantId", conversation.participantId)
+                        put("participantName", conversation.participantName)
+                        put("participantPhone", conversation.participantPhone)
+                        put("participantAvatar", conversation.participantAvatar)
+                        put("lastMessage", conversation.lastMessage)
+                        put("lastMessageTime", conversation.lastMessageTime)
+                    } else {
+                        put("participantId", message.senderId)
+                        put("participantName", "Chat Participant")
+                        put("participantPhone", "")
+                        put("participantAvatar", "")
+                        put("lastMessage", message.text)
+                        put("lastMessageTime", message.timestamp)
+                    }
+                } else {
+                    put("conversation_id", message.conversationId)
+                    if (conversation != null) {
+                        put("participant_id", conversation.participantId)
+                        put("participant_name", conversation.participantName)
+                        put("participant_phone", conversation.participantPhone)
+                        put("participant_avatar", conversation.participantAvatar)
+                        put("last_message", conversation.lastMessage)
+                        put("last_message_time", conversation.lastMessageTime)
+                    } else {
+                        put("participant_id", message.senderId)
+                        put("participant_name", "Chat Participant")
+                        put("participant_phone", "")
+                        put("participant_avatar", "")
+                        put("last_message", message.text)
+                        put("last_message_time", message.timestamp)
+                    }
+                }
+            }.toString()
+        }
+
+        fun ensureConversation(camel: Boolean): Boolean {
+            val conflictCol = if (camel) "conversationId" else "conversation_id"
+            val convUrl = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/conversations?on_conflict=%22$conflictCol%22"
+            val convReq = Request.Builder()
+                .url(convUrl)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Prefer", "resolution=merge-duplicates")
+                .post(buildConvJson(camel).toRequestBody(jsonMediaType))
+                .build()
+
+            return try {
+                client.newCall(convReq).execute().use { resp ->
+                    resp.isSuccessful || resp.code in 200..299
+                }
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        val convOk = ensureConversation(true) || ensureConversation(false)
+
+        fun buildMsgJson(camel: Boolean): String {
+            return JSONObject().apply {
+                if (camel) {
+                    put("messageId", message.messageId)
+                    put("conversationId", message.conversationId)
+                    put("senderId", message.senderId)
+                    put("text", message.text)
+                    put("mediaUrl", message.mediaUrl)
+                    put("mediaType", message.mediaType)
+                    put("timestamp", message.timestamp)
+                    put("status", message.status)
+                } else {
+                    put("message_id", message.messageId)
+                    put("conversation_id", message.conversationId)
+                    put("sender_id", message.senderId)
+                    put("text", message.text)
+                    put("media_url", message.mediaUrl)
+                    put("media_type", message.mediaType)
+                    put("timestamp", message.timestamp)
+                    put("status", message.status)
+                }
+            }.toString()
+        }
+
+        fun executeMessageSend(camel: Boolean): Boolean {
+            val conflictCol = if (camel) "messageId" else "message_id"
+            val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/messages?on_conflict=%22$conflictCol%22"
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Prefer", "resolution=merge-duplicates")
+                .post(buildMsgJson(camel).toRequestBody(jsonMediaType))
+                .build()
+
+            return try {
+                client.newCall(request).execute().use { response ->
+                    response.isSuccessful || response.code in 200..299
+                }
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        return@withContext executeMessageSend(true) || executeMessageSend(false)
+    }
+
+    suspend fun markMessagesAsReadInSupabase(conversationId: String, currentUserId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext false
+        
+        val jsonBody = JSONObject().apply {
+            put("status", "READ")
+        }.toString()
+
+        val jsonBodySnake = JSONObject().apply {
+            put("status", "READ")
+        }.toString()
+
+        fun executePatch(urlStr: String): Boolean {
+            val request = Request.Builder()
+                .url(urlStr)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+                .addHeader("Content-Type", "application/json")
+                .patch(jsonBody.toRequestBody(jsonMediaType))
+                .build()
+                
+            return try {
+                client.newCall(request).execute().use { response ->
+                    response.isSuccessful
+                }
+            } catch (e: Exception) {
+                Log.e("SupabaseService", "Error marking messages read in Supabase ($urlStr): ${e.message}")
+                false
+            }
+        }
+
+        // Try camelCase
+        val urlCamel = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/messages?conversationId=eq.$conversationId&senderId=neq.$currentUserId&status=neq.READ"
+        if (executePatch(urlCamel)) return@withContext true
+
+        // Try snake_case
+        val urlSnake = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/messages?conversation_id=eq.$conversationId&sender_id=neq.$currentUserId&status=neq.READ"
+        return@withContext executePatch(urlSnake)
+    }
+
+    suspend fun sendFriendRequestToSupabase(requestEntity: FriendRequestEntity): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext false
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/friend_requests"
+
+        val jsonBody = JSONObject().apply {
+            put("requestId", requestEntity.requestId)
+            put("senderId", requestEntity.senderId)
+            put("senderName", requestEntity.senderName)
+            put("senderPhone", requestEntity.senderPhone)
+            put("status", requestEntity.status)
+            put("timestamp", requestEntity.timestamp)
+        }.toString()
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Prefer", "resolution=merge-duplicates")
+            .post(jsonBody.toRequestBody(jsonMediaType))
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                Log.d("SupabaseService", "Sync FriendRequest response code: ${response.code}")
+                response.isSuccessful
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error syncing friend request to Supabase: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun updateFriendRequestStatusOnSupabase(requestId: String, status: String): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext false
+        val encodedId = java.net.URLEncoder.encode(requestId, "UTF-8")
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/friend_requests?requestId=eq.$encodedId"
+
+        val jsonBody = JSONObject().apply {
+            put("status", status)
+        }.toString()
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .addHeader("Content-Type", "application/json")
+            .patch(jsonBody.toRequestBody(jsonMediaType))
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                Log.d("SupabaseService", "Update FriendRequest status response code: ${response.code}")
+                response.isSuccessful
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error updating friend request status on Supabase: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun fetchFriendRequestsFromSupabase(queryUrlParam: String): List<FriendRequestEntity> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext emptyList()
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/friend_requests?$queryUrlParam"
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .get()
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
+                val bodyStr = response.body?.string() ?: return@use emptyList()
+                val jsonArray = org.json.JSONArray(bodyStr)
+                val list = mutableListOf<FriendRequestEntity>()
+                for (i in 0 until jsonArray.length()) {
+                    val obj = jsonArray.getJSONObject(i)
+                    val reqId = obj.optString("requestId", "")
+                    
+                    var recipientPhone = ""
+                    if (reqId.startsWith("req_from_") && reqId.contains("_to_")) {
+                        val parts = reqId.split("_to_")
+                        if (parts.size == 2) {
+                            recipientPhone = parts[1]
+                        }
+                    }
+
+                    list.add(
+                        FriendRequestEntity(
+                            requestId = reqId,
+                            senderId = obj.optString("senderId", ""),
+                            senderName = obj.optString("senderName", ""),
+                            senderPhone = obj.optString("senderPhone", ""),
+                            recipientPhone = recipientPhone,
+                            isOutgoing = false,
+                            status = obj.optString("status", "PENDING"),
+                            timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                        )
+                    )
+                }
+                list
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error fetching friend requests: ${e.message}")
+            emptyList()
+        }
+    }
+
+    suspend fun fetchUserByPhoneFromSupabase(phone: String): UserEntity? = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext null
+        val cleanPhone = phone.filter { it.isDigit() }
+        if (cleanPhone.isBlank()) return@withContext null
+        val last8 = if (cleanPhone.length >= 8) cleanPhone.takeLast(8) else cleanPhone
+        val encodedPhone = java.net.URLEncoder.encode(phone, "UTF-8")
+        val encodedClean = java.net.URLEncoder.encode(cleanPhone, "UTF-8")
+        val encodedLast8 = java.net.URLEncoder.encode("%$last8%", "UTF-8")
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/users?or=(phone.eq.$encodedPhone,phone.eq.$encodedClean,phone.ilike.$encodedLast8)&select=*"
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .get()
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val bodyStr = response.body?.string() ?: return@use null
+                val jsonArray = org.json.JSONArray(bodyStr)
+                if (jsonArray.length() == 0) return@use null
+                val obj = jsonArray.getJSONObject(0)
+                val rawName = obj.optString("name", "")
+                val email = obj.optString("email", "")
+                val defaultName = if (email.isNotBlank()) email.substringBefore("@").replace(".", " ").replaceFirstChar { it.uppercase() } else "Friend (${phone.takeLast(4)})"
+                val finalName = if (rawName.isNotBlank() && rawName != "User") rawName else defaultName
+                UserEntity(
+                    userId = obj.optString("userId", "usr_" + System.currentTimeMillis()),
+                    name = finalName,
+                    phone = obj.optString("phone", phone),
+                    location = obj.optString("location", "Bujumbura, Burundi").ifBlank { "Bujumbura, Burundi" },
+                    email = email,
+                    bio = obj.optString("bio", "Hey there! I am using Yaga Isoko Burundi.").ifBlank { "Hey there! I am using Yaga Isoko Burundi." },
+                    avatarUrl = obj.optString("avatarUrl", obj.optString("avatar_url", "")),
+                    accountType = obj.optString("accountType", obj.optString("account_type", "PERSONAL")).ifBlank { "PERSONAL" },
+                    businessName = obj.optString("businessName", obj.optString("business_name", "")),
+                    businessCategory = obj.optString("businessCategory", obj.optString("business_category", "")),
+                    businessAddress = obj.optString("businessAddress", obj.optString("business_address", "")),
+                    businessHours = obj.optString("businessHours", obj.optString("business_hours", "")),
+                    verified = obj.optBoolean("verified", true),
+                    isOnboarded = true,
+                    onlinePresence = obj.optBoolean("online_presence", obj.optBoolean("onlinePresence", true)),
+                    lastSeenTimestamp = obj.optLong("last_seen", obj.optLong("lastSeenTimestamp", System.currentTimeMillis()))
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error fetching user by phone: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun fetchUserByEmailFromSupabase(email: String): UserEntity? = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext null
+        val encodedEmail = java.net.URLEncoder.encode(email, "UTF-8")
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/users?email=eq.$encodedEmail&select=*"
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .get()
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val bodyStr = response.body?.string() ?: return@use null
+                val jsonArray = org.json.JSONArray(bodyStr)
+                if (jsonArray.length() == 0) return@use null
+                val obj = jsonArray.getJSONObject(0)
+                val rawName = obj.optString("name", "")
+                val defaultName = email.substringBefore("@").replace(".", " ").replaceFirstChar { it.uppercase() }
+                val finalName = if (rawName.isNotBlank() && rawName != "User") rawName else defaultName
+                UserEntity(
+                    userId = obj.optString("userId", "usr_" + System.currentTimeMillis()),
+                    name = finalName,
+                    phone = obj.optString("phone", ""),
+                    location = obj.optString("location", "Bujumbura, Burundi").ifBlank { "Bujumbura, Burundi" },
+                    email = obj.optString("email", email),
+                    bio = obj.optString("bio", "Hey there! I am using Yaga Isoko Burundi.").ifBlank { "Hey there! I am using Yaga Isoko Burundi." },
+                    avatarUrl = obj.optString("avatarUrl", obj.optString("avatar_url", "")),
+                    accountType = obj.optString("accountType", obj.optString("account_type", "PERSONAL")).ifBlank { "PERSONAL" },
+                    businessName = obj.optString("businessName", obj.optString("business_name", "")),
+                    businessCategory = obj.optString("businessCategory", obj.optString("business_category", "")),
+                    businessAddress = obj.optString("businessAddress", obj.optString("business_address", "")),
+                    businessHours = obj.optString("businessHours", obj.optString("business_hours", "")),
+                    verified = obj.optBoolean("verified", true),
+                    isOnboarded = true,
+                    onlinePresence = obj.optBoolean("online_presence", obj.optBoolean("onlinePresence", true)),
+                    lastSeenTimestamp = obj.optLong("last_seen", obj.optLong("lastSeenTimestamp", System.currentTimeMillis()))
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error fetching user by email: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Uploads bytes to a specified Supabase Storage Bucket (media_uploads, product_images, avatars)
+     */
+    suspend fun uploadToStorageBucket(
+        bucketName: String,
+        path: String,
+        fileBytes: ByteArray,
+        mimeType: String = "image/jpeg"
+    ): String? = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext null
+        val url = "${SupabaseConfig.url.trimEnd('/')}/storage/v1/object/$bucketName/$path"
+
+        val mediaType = mimeType.toMediaType()
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .addHeader("Content-Type", mimeType)
+            .addHeader("x-upsert", "true")
+            .post(fileBytes.toRequestBody(mediaType))
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val publicUrl = "${SupabaseConfig.url.trimEnd('/')}/storage/v1/object/public/$bucketName/$path"
+                    Log.d("SupabaseService", "Uploaded to storage bucket $bucketName: $publicUrl")
+                    publicUrl
+                } else {
+                    Log.e("SupabaseService", "Storage upload failed: ${response.code}")
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error uploading to storage: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun syncContactsFromSupabase(contacts: List<String>): List<UserEntity> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured() || contacts.isEmpty()) return@withContext emptyList()
+        // clean up contacts
+        val cleanedContacts = contacts.map { it.replace(" ", "").replace("-", "") }.filter { it.length >= 8 }
+        if (cleanedContacts.isEmpty()) return@withContext emptyList()
+        
+        // chunk contacts if it's too large, but for now we take the first 50
+        val subset = cleanedContacts.take(50).joinToString(",") { "\"$it\"" }
+        
+        val urlBuilder = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/users".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("phone", "in.($subset)")
+            ?.addQueryParameter("select", "*")
+        
+        val url = urlBuilder?.build()?.toString() ?: return@withContext emptyList()
+        
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+            .get()
+            .build()
+            
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
+                val bodyStr = response.body?.string() ?: return@use emptyList()
+                val jsonArray = org.json.JSONArray(bodyStr)
+                val list = mutableListOf<UserEntity>()
+                for (i in 0 until jsonArray.length()) {
+                    val obj = jsonArray.getJSONObject(i)
+                    list.add(
+                        UserEntity(
+                            userId = obj.optString("userId", "usr_" + i),
+                            name = obj.optString("name", "User"),
+                            phone = obj.optString("phone", ""),
+                            location = obj.optString("location", "Bujumbura"),
+                            email = obj.optString("email", ""),
+                            bio = obj.optString("bio", ""),
+                            avatarUrl = obj.optString("avatarUrl", obj.optString("avatar_url", "")),
+                            accountType = obj.optString("accountType", obj.optString("account_type", "PERSONAL")),
+                            businessName = obj.optString("businessName", obj.optString("business_name", "")),
+                            businessCategory = obj.optString("businessCategory", obj.optString("business_category", "")),
+                            businessAddress = obj.optString("businessAddress", obj.optString("business_address", "")),
+                            businessHours = obj.optString("businessHours", obj.optString("business_hours", "")),
+                            verified = obj.optBoolean("verified", false),
+                            onlinePresence = obj.optBoolean("onlinePresence", false)
+                        )
+                    )
+                }
+                list
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun searchUsersFromSupabase(query: String): List<UserEntity> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext emptyList()
+        val encoded = java.net.URLEncoder.encode("%$query%", "UTF-8")
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/users?or=(name.ilike.$encoded,phone.ilike.$encoded,email.ilike.$encoded)&select=*"
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .get()
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
+                val bodyStr = response.body?.string() ?: return@use emptyList()
+                val jsonArray = org.json.JSONArray(bodyStr)
+                val list = mutableListOf<UserEntity>()
+                for (i in 0 until jsonArray.length()) {
+                    val obj = jsonArray.getJSONObject(i)
+                    list.add(
+                        UserEntity(
+                            userId = obj.optString("userId", "usr_" + i),
+                            name = obj.optString("name", "User"),
+                            phone = obj.optString("phone", ""),
+                            location = obj.optString("location", "Bujumbura"),
+                            email = obj.optString("email", ""),
+                            bio = obj.optString("bio", ""),
+                            avatarUrl = obj.optString("avatarUrl", obj.optString("avatar_url", "")),
+                            accountType = obj.optString("accountType", obj.optString("account_type", "PERSONAL")),
+                            businessName = obj.optString("businessName", obj.optString("business_name", "")),
+                            businessCategory = obj.optString("businessCategory", obj.optString("business_category", "")),
+                            verified = obj.optBoolean("verified", false),
+                            isOnboarded = true,
+                            onlinePresence = obj.optBoolean("onlinePresence", obj.optBoolean("online_presence", true))
+                        )
+                    )
+                }
+                list
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error searching users: ${e.message}")
+            emptyList()
+        }
+    }
+
+    suspend fun fetchUsersPresenceFromSupabase(phones: List<String>): Map<String, Boolean> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured() || phones.isEmpty()) return@withContext emptyMap()
+        val queryPhones = mutableListOf<String>()
+        for (p in phones) {
+            queryPhones.add(p)
+            val cleaned = p.filter { it.isDigit() }
+            if (cleaned.isNotBlank() && cleaned != p) {
+                queryPhones.add(cleaned)
+            }
+        }
+        val formattedPhones = queryPhones.distinct().joinToString(",") { java.net.URLEncoder.encode(it, "UTF-8") }
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/users?phone=in.($formattedPhones)&select=phone"
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .get()
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyMap()
+                val bodyStr = response.body?.string() ?: return@use emptyMap()
+                val jsonArray = org.json.JSONArray(bodyStr)
+                val presenceMap = mutableMapOf<String, Boolean>()
+                for (i in 0 until jsonArray.length()) {
+                    val obj = jsonArray.getJSONObject(i)
+                    val phone = obj.optString("phone", "")
+                    if (phone.isNotBlank()) {
+                        val isOnline = true // Assume active/online if registered
+                        presenceMap[phone] = isOnline
+                        presenceMap[phone.filter { it.isDigit() }] = isOnline
+                        for (raw in phones) {
+                            if (raw.filter { it.isDigit() } == phone.filter { it.isDigit() }) {
+                                presenceMap[raw] = isOnline
+                            }
+                        }
+                    }
+                }
+                presenceMap
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error fetching users presence: ${e.message}")
+            emptyMap()
+        }
+    }
+
+    suspend fun fetchMessagesFromSupabase(conversationId: String): List<MessageEntity> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext emptyList()
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/messages?conversationId=eq.$conversationId&select=*"
+        val urlSnake = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/messages?conversation_id=eq.$conversationId&select=*"
+
+        fun fetch(urlStr: String): List<MessageEntity> {
+            val request = Request.Builder()
+                .url(urlStr)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+                .get()
+                .build()
+
+            return try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use emptyList()
+                    val bodyStr = response.body?.string() ?: return@use emptyList()
+                    val jsonArray = org.json.JSONArray(bodyStr)
+                    val list = mutableListOf<MessageEntity>()
+                    for (i in 0 until jsonArray.length()) {
+                        val obj = jsonArray.getJSONObject(i)
+                        list.add(
+                            MessageEntity(
+                                messageId = obj.optString("messageId", obj.optString("message_id", "msg_$i")),
+                                conversationId = obj.optString("conversationId", obj.optString("conversation_id", conversationId)),
+                                senderId = obj.optString("senderId", obj.optString("sender_id", "")),
+                                text = obj.optString("text", ""),
+                                mediaUrl = obj.optString("mediaUrl", obj.optString("media_url", "")),
+                                mediaType = obj.optString("mediaType", obj.optString("media_type", "NONE")),
+                                timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                                status = obj.optString("status", "SENT"),
+                                isOutgoing = obj.optBoolean("isOutgoing", false)
+                            )
+                        )
+                    }
+                    list
+                }
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+
+        val res = fetch(url)
+        return@withContext if (res.isNotEmpty()) res else fetch(urlSnake)
+    }
+
+    /**
+     * Invokes a Supabase Edge Function (e.g. send-chat-notification, process-media-upload, ai-market-recommendations)
+     */
+    suspend fun invokeEdgeFunction(
+        functionName: String,
+        payload: JSONObject
+    ): String? = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext null
+        val url = "${SupabaseConfig.url.trimEnd('/')}/functions/v1/$functionName"
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string()
+                Log.d("SupabaseService", "Invoked Edge Function $functionName response code ${response.code}: $body")
+                if (response.isSuccessful) body else null
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseService", "Error invoking Edge Function $functionName: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun deleteUserFromSupabase(userId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext false
+        val url1 = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/users?userId=eq.$userId"
+        val url2 = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/users?user_id=eq.$userId"
+
+        fun sendDelete(urlStr: String): Boolean {
+            val request = Request.Builder()
+                .url(urlStr)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.key}")
+                .delete()
+                .build()
+            return try {
+                client.newCall(request).execute().use { response ->
+                    val success = response.isSuccessful || response.code in 200..299
+                    Log.d("SupabaseService", "Delete user from Supabase $urlStr code ${response.code}")
+                    success
+                }
+            } catch (e: Exception) {
+                Log.e("SupabaseService", "Error deleting user from Supabase: ${e.message}")
+                false
+            }
+        }
+
+        if (sendDelete(url1)) return@withContext true
+        return@withContext sendDelete(url2)
+    }
+}
