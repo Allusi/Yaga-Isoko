@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 import com.example.data.local.dao.*
 import com.example.data.local.entity.*
+import com.example.data.local.Converters
 
 @Database(
     entities = [
@@ -19,9 +21,10 @@ import com.example.data.local.entity.*
         StoryEntity::class,
         CallLogEntity::class
     ],
-    version = 6,
+    version = 12,
     exportSchema = false
 )
+@TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun friendRequestDao(): FriendRequestDao

@@ -1,5 +1,6 @@
 package com.example.ui.screens.chat
 
+import com.example.ui.components.FullScreenMediaViewerDialog
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -53,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -693,7 +695,7 @@ private fun ProductShareDialog(
             currency = "RWF",
             category = "Electronics",
             location = "Kigali City Center",
-            imageUrl = "https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=600"
+            imageUrls = listOf("https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=600")
         ),
         ProductEntity(
             productId = "prod_sample_2",
@@ -706,7 +708,7 @@ private fun ProductShareDialog(
             currency = "RWF",
             category = "Fashion & Crafts",
             location = "Gikondo",
-            imageUrl = "https://images.unsplash.com/photo-1590736704728-f4730bb30770?w=600"
+            imageUrls = listOf("https://images.unsplash.com/photo-1590736704728-f4730bb30770?w=600")
         )
     )
 
@@ -866,19 +868,27 @@ fun MessageBubble(
             },
         horizontalArrangement = if (isOutgoing) Arrangement.End else Arrangement.Start
     ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 14.dp,
-                topEnd = 14.dp,
-                bottomStart = if (isOutgoing) 14.dp else 2.dp,
-                bottomEnd = if (isOutgoing) 2.dp else 14.dp
-            ),
-            color = if (isOutgoing) Color(0xFFE7FFDB) else Color.White,
-            shadowElevation = 1.dp,
-            modifier = Modifier
-                .widthIn(max = 300.dp)
-                .clickable { onLongClick() }
+        Column(
+            horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
         ) {
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = 14.dp,
+                    topEnd = 14.dp,
+                    bottomStart = if (isOutgoing) 14.dp else 2.dp,
+                    bottomEnd = if (isOutgoing) 2.dp else 14.dp
+                ),
+                color = if (isOutgoing) Color(0xFFE7FFDB) else Color.White,
+                shadowElevation = 1.dp,
+                modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onLongPress = { onLongClick() }
+                        )
+                    }
+                    .testTag("message_bubble_${message.messageId}")
+            ) {
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
 
                 // 1. Audio / Voice Note Message Type
@@ -1226,6 +1236,48 @@ fun MessageBubble(
                 }
             }
         }
+
+        if (message.reactions.isNotBlank()) {
+                val reactionList = message.reactions.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                if (reactionList.isNotEmpty()) {
+                    val groupedReactions = reactionList.groupingBy { it }.eachCount()
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 2.dp, start = 4.dp, end = 4.dp)
+                            .testTag("message_reactions_${message.messageId}"),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        groupedReactions.forEach { (emoji, count) ->
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White,
+                                shadowElevation = 1.dp,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onLongClick() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(text = emoji, fontSize = 13.sp)
+                                    if (count > 1) {
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = count.toString(),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF475569)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1241,6 +1293,7 @@ fun ChatDetailScreen(
     products: List<ProductEntity> = emptyList(),
     currentUser: UserEntity? = null,
     onSendMessage: (text: String, mediaUrl: String, mediaType: String) -> Unit = { _, _, _ -> },
+    onToggleReaction: (messageId: String, emoji: String) -> Unit = { _, _ -> },
     onStartCall: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onUpdateGroupMembers: (conversationId: String, memberIds: String, adminIds: String, count: Int) -> Unit = { _, _, _, _ -> },
     onUpdateGroupDetails: (conversationId: String, title: String, description: String) -> Unit = { _, _, _ -> },
@@ -1254,6 +1307,7 @@ fun ChatDetailScreen(
         products = products,
         currentUser = currentUser,
         onSendMessage = onSendMessage,
+        onToggleReaction = onToggleReaction,
         onStartCall = onStartCall,
         onUpdateGroupMembers = onUpdateGroupMembers,
         onUpdateGroupDetails = onUpdateGroupDetails,
@@ -1271,6 +1325,7 @@ fun ChatDetailScreenContent(
     products: List<ProductEntity> = emptyList(),
     currentUser: UserEntity? = null,
     onSendMessage: (text: String, mediaUrl: String, mediaType: String) -> Unit,
+    onToggleReaction: (messageId: String, emoji: String) -> Unit = { _, _ -> },
     onStartCall: (String, String, Boolean) -> Unit,
     onUpdateGroupMembers: (conversationId: String, memberIds: String, adminIds: String, count: Int) -> Unit = { _, _, _, _ -> },
     onUpdateGroupDetails: (conversationId: String, title: String, description: String) -> Unit = { _, _, _ -> },
@@ -1614,7 +1669,373 @@ fun ChatDetailScreenContent(
                     .fillMaxSize()
                     .imePadding()
             ) {
-            // Messages List
+                // Specialized Shop / Inquiry Bargaining Header
+                val productId = remember(conversation) {
+                    val id = conversation?.conversationId ?: ""
+                    if (id.startsWith("conv_order_")) {
+                        id.substringAfter("conv_order_").substringBefore("_")
+                    } else if (id.startsWith("shop_inquiry_")) {
+                        id.substringAfter("shop_inquiry_").substringBefore("_")
+                    } else ""
+                }
+                val associatedProduct = remember(productId, products) {
+                    if (productId.isNotEmpty()) products.find { it.productId == productId } else null
+                }
+
+                if (associatedProduct != null) {
+                    var proposedPrice by remember { mutableStateOf<Double?>(null) }
+                    var offerState by remember { mutableStateOf("INITIAL") } // "INITIAL", "OFFER_SENT", "OFFER_ACCEPTED", "OFFER_DECLINED", "ORDER_CONFIRMED"
+                    var userRole by remember { mutableStateOf("BUYER") } // "BUYER", "SELLER"
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            // Product info row
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                // Product icon/image placeholder
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFFE2E8F0))
+                                ) {
+                                    Text(
+                                        text = when (associatedProduct.category.lowercase()) {
+                                            "electronics" -> "🔌"
+                                            "fashion", "clothing" -> "👕"
+                                            "home" -> "🏠"
+                                            "food" -> "🍔"
+                                            else -> "📦"
+                                        },
+                                        fontSize = 20.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = associatedProduct.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "${associatedProduct.price.toInt()} F",
+                                            fontWeight = FontWeight.Bold,
+                                            color = EmeraldPrimary,
+                                            fontSize = 13.sp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Private discussion • Isoko Shop",
+                                            fontSize = 11.sp,
+                                            color = TextSecondaryLight
+                                        )
+                                    }
+                                }
+
+                                // Role Switcher Button
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (userRole == "BUYER") Color(0xFFEFF6FF) else Color(0xFFFEF3C7),
+                                    modifier = Modifier
+                                        .clickable {
+                                            userRole = if (userRole == "BUYER") "SELLER" else "BUYER"
+                                        }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SwapHoriz,
+                                            contentDescription = "Switch Role",
+                                            tint = if (userRole == "BUYER") Color(0xFF2563EB) else Color(0xFFD97706),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (userRole == "BUYER") "Buyer" else "Seller",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            color = if (userRole == "BUYER") Color(0xFF2563EB) else Color(0xFFB45309)
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = Color.LightGray.copy(alpha = 0.4f))
+
+                            // Negotiation Controls Area
+                            if (userRole == "BUYER") {
+                                when (offerState) {
+                                    "INITIAL" -> {
+                                        Column {
+                                            Text(
+                                                text = "Negotiate a discount with the seller:",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = TextSecondaryLight
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                listOf(0.90, 0.85, 0.80, 0.75).forEach { pct ->
+                                                    val suggested = (associatedProduct.price * pct).toInt()
+                                                    val pctOff = ((1 - pct) * 100).toInt()
+                                                    val isSelected = proposedPrice?.toInt() == suggested
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = if (isSelected) EmeraldContainer else Color(0xFFF1F5F9),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clickable {
+                                                                proposedPrice = suggested.toDouble()
+                                                            }
+                                                            .border(
+                                                                width = if (isSelected) 1.5.dp else 0.dp,
+                                                                color = if (isSelected) EmeraldPrimary else Color.Transparent,
+                                                                shape = RoundedCornerShape(8.dp)
+                                                            )
+                                                    ) {
+                                                        Column(
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            modifier = Modifier.padding(6.dp)
+                                                        ) {
+                                                            Text(text = "-$pctOff%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isSelected) EmeraldPrimary else EmeraldDark)
+                                                            Text(text = "${suggested / 1000}k", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = if (isSelected) EmeraldDark else MaterialTheme.colorScheme.onSurface)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Spacer(modifier = Modifier.height(10.dp))
+
+                                            OutlinedTextField(
+                                                value = proposedPrice?.toInt()?.toString() ?: "",
+                                                onValueChange = { proposedPrice = it.toDoubleOrNull() },
+                                                label = { Text("Custom Offer Price (F)") },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                singleLine = true,
+                                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                                            )
+
+                                            Spacer(modifier = Modifier.height(10.dp))
+
+                                            Button(
+                                                onClick = {
+                                                    val finalOffer = proposedPrice ?: (associatedProduct.price * 0.90)
+                                                    offerState = "OFFER_SENT"
+                                                    onSendMessage("🏷️ PROPOSAL: I would like to negotiate a discount for '${associatedProduct.title}'. Can we do ${finalOffer.toInt()} F instead of ${associatedProduct.price.toInt()} F? 😊", "", "")
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(vertical = 8.dp)
+                                            ) {
+                                                Icon(Icons.Default.PriceChange, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Send Offer ${proposedPrice?.let { "of ${it.toInt()} F" } ?: ""}",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                    "OFFER_SENT" -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFFD97706))
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Waiting for seller to accept your offer of ${proposedPrice?.toInt()} F...",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFFD97706)
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    offerState = "INITIAL"
+                                                    proposedPrice = null
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                            ) {
+                                                Text("Cancel", color = Color.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    "OFFER_ACCEPTED" -> {
+                                        Column {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Offer Accepted! Discount price of ${proposedPrice?.toInt()} F approved!",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = EmeraldDark
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Button(
+                                                onClick = {
+                                                    offerState = "ORDER_CONFIRMED"
+                                                    onSendMessage("🛒 TRANSACTION COMPLETED: Buyer successfully completed the checkout and placed the order at the negotiated price of ${proposedPrice?.toInt()} F! 🎉", "", "")
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                contentPadding = PaddingValues(vertical = 8.dp)
+                                            ) {
+                                                Icon(Icons.Default.ShoppingBag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Finalize Order & Checkout (${proposedPrice?.toInt()} F)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            }
+                                        }
+                                    }
+                                    "OFFER_DECLINED" -> {
+                                        Column {
+                                            Text(
+                                                text = "Offer declined. Tap below to suggest another discounted rate:",
+                                                fontSize = 12.sp,
+                                                color = Color.Red,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Button(
+                                                onClick = {
+                                                    offerState = "INITIAL"
+                                                    proposedPrice = null
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color.Gray),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                contentPadding = PaddingValues(vertical = 8.dp)
+                                            ) {
+                                                Text("Make Counter-Proposal", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            }
+                                        }
+                                    }
+                                    "ORDER_CONFIRMED" -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Deal Closed! You purchased this item for ${proposedPrice?.toInt()} F. Packing and shipping is underway.",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = EmeraldDark
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                // SELLER PANEL VIEW
+                                when (offerState) {
+                                    "INITIAL" -> {
+                                        Text(
+                                            text = "Waiting for buyer to send a negotiation offer...",
+                                            fontSize = 12.sp,
+                                            fontStyle = FontStyle.Italic,
+                                            color = TextSecondaryLight
+                                        )
+                                    }
+                                    "OFFER_SENT" -> {
+                                        Column {
+                                            Text(
+                                                text = "Buyer proposed a discounted rate of: ${proposedPrice?.toInt()} F (Original: ${associatedProduct.price.toInt()} F)",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFD97706)
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Button(
+                                                    onClick = {
+                                                        offerState = "OFFER_ACCEPTED"
+                                                        onSendMessage("✅ DISCOUNT APPROVED: Seller agreed to the price of ${proposedPrice?.toInt()} F! You can now finalize your order below. 🤝", "", "")
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(vertical = 6.dp)
+                                                ) {
+                                                    Text("Accept Offer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                }
+
+                                                Button(
+                                                    onClick = {
+                                                        offerState = "OFFER_DECLINED"
+                                                        onSendMessage("❌ OFFER COUNTERED: Seller did not accept the offer of ${proposedPrice?.toInt()} F. Let's try negotiating again.", "", "")
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(vertical = 6.dp)
+                                                ) {
+                                                    Text("Decline", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "OFFER_ACCEPTED" -> {
+                                        Text(
+                                            text = "You accepted the offer of ${proposedPrice?.toInt()} F. Waiting for buyer to checkout.",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = EmeraldPrimary
+                                        )
+                                    }
+                                    "OFFER_DECLINED" -> {
+                                        Text(
+                                            text = "You declined the offer of ${proposedPrice?.toInt()} F. Waiting for buyer to send another offer.",
+                                            fontSize = 12.sp,
+                                            color = Color.Red
+                                        )
+                                    }
+                                    "ORDER_CONFIRMED" -> {
+                                        Text(
+                                            text = "🎉 Buyer finalized checkout at ${proposedPrice?.toInt()} F! Please deliver to the specified address.",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = EmeraldPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Messages List
             if (messages.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -2088,7 +2509,7 @@ fun ChatDetailScreenContent(
                 showProductPickerModal = false
                 onSendMessage(
                     "🛍️ ${prod.title}\nPrice: ${prod.price.toInt()} ${prod.currency}\nSeller: ${prod.sellerName}",
-                    prod.imageUrl,
+                    prod.imageUrls.firstOrNull() ?: "",
                     "PRODUCT"
                 )
             },
@@ -2098,79 +2519,118 @@ fun ChatDetailScreenContent(
 
     // Image Preview Dialog
     if (previewImageUrl != null) {
-        Dialog(
-            onDismissRequest = { previewImageUrl = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-                    .testTag("image_preview_overlay")
-            ) {
-                AsyncImage(
-                    model = previewImageUrl,
-                    contentDescription = "Image Preview",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp)
-                        .testTag("image_preview_dialog_image")
-                )
-
-                IconButton(
-                    onClick = { previewImageUrl = null },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                        .statusBarsPadding()
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(0.6f))
-                        .testTag("close_image_preview_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close",
-                        tint = Color.White
-                    )
-                }
-            }
-        }
+        FullScreenMediaViewerDialog(
+            mediaUrl = previewImageUrl!!,
+            mediaType = "IMAGE",
+            title = conversation?.participantName ?: "Photo Attachment",
+            onDismiss = { previewImageUrl = null }
+        )
     }
 
     // Video Player Dialog
     if (previewVideoUrl != null) {
-        VideoPlayerDialog(
-            videoUrl = previewVideoUrl!!,
+        FullScreenMediaViewerDialog(
+            mediaUrl = previewVideoUrl!!,
+            mediaType = "VIDEO",
+            title = conversation?.participantName ?: "Video Attachment",
             onDismiss = { previewVideoUrl = null }
         )
     }
 
     // Reaction Picker Dialog
     if (selectedReactionMessageId != null) {
+        val targetMsg = messages.firstOrNull { it.messageId == selectedReactionMessageId }
+        val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+        val context = LocalContext.current
+
         AlertDialog(
             onDismissRequest = { selectedReactionMessageId = null },
-            title = { Text("React to Message", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            modifier = Modifier.testTag("reaction_picker_dialog"),
+            title = {
+                Text(
+                    text = "React to Message",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimaryLight
+                )
+            },
             text = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    listOf("❤️", "👍", "😂", "😮", "😢", "🙏").forEach { emoji ->
-                        Text(
-                            text = emoji,
-                            fontSize = 28.sp,
+                Column {
+                    if (targetMsg != null && targetMsg.text.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFF1F5F9),
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { selectedReactionMessageId = null }
-                                .padding(6.dp)
-                        )
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Text(
+                                text = targetMsg.text,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                color = TextSecondaryLight,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf("❤️", "👍", "😂", "😮", "😢", "🙏", "🔥", "👏").forEach { emoji ->
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFF8FAFC),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val msgId = selectedReactionMessageId
+                                        if (msgId != null) {
+                                            onToggleReaction(msgId, emoji)
+                                        }
+                                        selectedReactionMessageId = null
+                                    }
+                                    .testTag("reaction_emoji_$emoji")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Text(
+                                        text = emoji,
+                                        fontSize = 20.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedReactionMessageId = null }) {
-                    Text("Cancel")
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (targetMsg != null && targetMsg.text.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(targetMsg.text))
+                                Toast.makeText(context, "Message copied to clipboard", Toast.LENGTH_SHORT).show()
+                                selectedReactionMessageId = null
+                            }
+                        ) {
+                            Text("Copy")
+                        }
+                    }
+                    TextButton(onClick = { selectedReactionMessageId = null }) {
+                        Text("Cancel")
+                    }
                 }
             }
         )

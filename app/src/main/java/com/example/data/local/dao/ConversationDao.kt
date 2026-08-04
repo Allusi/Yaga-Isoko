@@ -47,4 +47,16 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET groupTitle = :groupTitle, groupDescription = :groupDescription WHERE conversationId = :id")
     suspend fun updateGroupDetails(id: String, groupTitle: String, groupDescription: String)
+
+    @Query("UPDATE conversations SET isPinned = :isPinned WHERE conversationId = :id")
+    suspend fun updatePinnedStatus(id: String, isPinned: Boolean)
+
+    @Query("UPDATE conversations SET unreadCount = :unreadCount WHERE conversationId = :id")
+    suspend fun updateUnreadCount(id: String, unreadCount: Int)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertConversations(conversations: List<ConversationEntity>)
+
+    @Query("DELETE FROM conversations WHERE conversationId = :id")
+    suspend fun deleteConversation(id: String)
 }

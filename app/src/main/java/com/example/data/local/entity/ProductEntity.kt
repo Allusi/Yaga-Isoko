@@ -14,10 +14,15 @@ data class ProductEntity(
     val price: Double,
     val currency: String = "BIF",
     val category: String,
-    val imageUrl: String = "",
+    val imageUrls: List<String> = emptyList(),
     val location: String = "Bujumbura",
     val rating: Float = 4.8f,
     val reviewCount: Int = 12,
     val createdAt: Long = System.currentTimeMillis(),
-    val isAvailable: Boolean = true
+    val isAvailable: Boolean = true,
+    val isFavorite: Boolean = false,
+    val isVerifiedSeller: Boolean = true,
+    val condition: String = "Brand New",
+    val stockCount: Int = 8
 )
+

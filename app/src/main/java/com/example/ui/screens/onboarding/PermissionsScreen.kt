@@ -1,5 +1,7 @@
 package com.example.ui.screens.onboarding
 
+import android.Manifest
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +23,9 @@ import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
+import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import com.google.accompanist.permissions.isGranted
+import com.google.accompanist.permissions.rememberPermissionState
 
 data class PermissionItem(
     val title: String,
@@ -29,15 +34,28 @@ data class PermissionItem(
     var isGranted: Boolean
 )
 
+@OptIn(ExperimentalPermissionsApi::class)
 @Composable
 fun PermissionsScreen(
     onNext: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val postNotificationsPermissionState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        rememberPermissionState(Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+        null
+    }
+
     var contactsGranted by remember { mutableStateOf(true) }
     var notificationsGranted by remember { mutableStateOf(true) }
     var storageGranted by remember { mutableStateOf(true) }
+
+    LaunchedEffect(postNotificationsPermissionState?.status?.isGranted) {
+        postNotificationsPermissionState?.status?.isGranted?.let { granted ->
+            notificationsGranted = granted
+        }
+    }
 
     Box(
         modifier = modifier
@@ -90,7 +108,13 @@ fun PermissionsScreen(
                     description = "Receive instant alerts for incoming chats, friend requests, and order inquiries.",
                     icon = Icons.Default.Notifications,
                     isGranted = notificationsGranted,
-                    onToggle = { notificationsGranted = !notificationsGranted }
+                    onToggle = {
+                        if (postNotificationsPermissionState != null && !postNotificationsPermissionState.status.isGranted) {
+                            postNotificationsPermissionState.launchPermissionRequest()
+                        } else {
+                            notificationsGranted = !notificationsGranted
+                        }
+                    }
                 )
 
                 // Storage Permission Card
@@ -105,7 +129,12 @@ fun PermissionsScreen(
 
             // Continue Button
             Button(
-                onClick = onNext,
+                onClick = {
+                    if (postNotificationsPermissionState != null && !postNotificationsPermissionState.status.isGranted && notificationsGranted) {
+                        postNotificationsPermissionState.launchPermissionRequest()
+                    }
+                    onNext()
+                },
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                 modifier = Modifier

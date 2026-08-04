@@ -22,6 +22,7 @@ data class UserEntity(
     val onlinePresence: Boolean = true,
     val lastSeenTimestamp: Long = System.currentTimeMillis(),
     val allowContactSync: Boolean = true,
-    val allowReadReceipts: Boolean = true
+    val allowReadReceipts: Boolean = true,
+    val lastBackupTime: Long = 0L
 )
 

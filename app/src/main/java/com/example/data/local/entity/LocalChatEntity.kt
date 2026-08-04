@@ -15,5 +15,6 @@ data class LocalChatEntity(
     val timestamp: Long = System.currentTimeMillis(),
     val isSynced: Boolean = true,
     val syncStatus: String = "SYNCED", // SYNCED, PENDING, FAILED
-    val isOutgoing: Boolean = true
+    val isOutgoing: Boolean = true,
+    val reactions: String = ""
 )

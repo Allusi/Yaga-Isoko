@@ -26,4 +26,16 @@ interface MessageDao {
 
     @Query("UPDATE messages SET status = 'READ' WHERE conversationId = :conversationId AND isOutgoing = 0 AND status != 'READ'")
     suspend fun markMessagesAsReadForConversation(conversationId: String)
+
+    @Query("UPDATE messages SET reactions = :reactions WHERE messageId = :messageId")
+    suspend fun updateMessageReactions(messageId: String, reactions: String)
+
+    @Query("SELECT * FROM messages")
+    suspend fun getAllMessagesDirect(): List<MessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessages(messages: List<MessageEntity>)
+
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun deleteMessagesForConversation(conversationId: String)
 }

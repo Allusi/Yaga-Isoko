@@ -32,8 +32,10 @@ import com.example.ui.screens.chat.ActiveCallScreen
 import com.example.ui.screens.marketplace.CreateListingDialog
 import com.example.ui.screens.marketplace.MarketplaceScreen
 import com.example.ui.screens.marketplace.ProductDetailScreen
+import com.example.ui.screens.marketplace.SellerDashboardScreen
 import com.example.ui.screens.onboarding.*
 import com.example.ui.screens.profile.EditProfileDialog
+import com.example.ui.screens.profile.MyOrdersScreen
 import com.example.ui.screens.profile.ProfileScreen
 import com.example.ui.screens.profile.SettingsScreen
 import com.example.ui.screens.updates.CreateStoryDialog
@@ -76,6 +78,9 @@ fun YagaApp(
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
 
     val showSettingsScreen by viewModel.showSettingsScreen.collectAsStateWithLifecycle()
+    val showSellerDashboard by viewModel.showSellerDashboard.collectAsStateWithLifecycle()
+    val showMyOrders by viewModel.showMyOrders.collectAsStateWithLifecycle()
+    val orders by viewModel.orders.collectAsStateWithLifecycle()
     val showEditProfileDialog by viewModel.showEditProfileDialog.collectAsStateWithLifecycle()
     val profileSetupError by viewModel.profileSetupError.collectAsStateWithLifecycle()
     val currency by viewModel.currency.collectAsStateWithLifecycle()
@@ -85,6 +90,9 @@ fun YagaApp(
     val chatAlerts by viewModel.chatAlerts.collectAsStateWithLifecycle()
     val marketAlerts by viewModel.marketAlerts.collectAsStateWithLifecycle()
     val mediaAutoDownload by viewModel.mediaAutoDownload.collectAsStateWithLifecycle()
+    val isBackingUp by viewModel.isBackingUp.collectAsStateWithLifecycle()
+    val isRestoring by viewModel.isRestoring.collectAsStateWithLifecycle()
+    val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
 
     val isSystemDark = isSystemInDarkTheme()
     val isDarkTheme = when (themeMode) {
@@ -230,7 +238,10 @@ fun YagaApp(
                             onOpenCallLogs = { viewModel.toggleCallLogsPage(true) },
                             onOpenRequests = { viewModel.toggleYagaFriendsPage(true) },
                             onAddFriend = { viewModel.toggleYagaFriendsPage(true) },
-                            onCreateGroupClick = { viewModel.toggleCreateGroupDialog(true) }
+                            onCreateGroupClick = { viewModel.toggleCreateGroupDialog(true) },
+                            onTogglePin = { id -> viewModel.togglePinConversation(id) },
+                            onToggleUnread = { id -> viewModel.toggleUnreadConversation(id) },
+                            onDeleteConversation = { id -> viewModel.deleteConversation(id) }
                         )
 
                         1 -> MarketplaceScreen(
@@ -240,7 +251,9 @@ fun YagaApp(
                             onSearchQueryChange = { q -> viewModel.setSearchQuery(q) },
                             onCategorySelect = { c -> viewModel.setSelectedCategory(c) },
                             onProductSelect = { p -> viewModel.openProductDetail(p) },
-                            onCreateListing = { viewModel.toggleCreateProductDialog(true) }
+                            onCreateListing = { viewModel.toggleCreateProductDialog(true) },
+                            onToggleFavorite = { p -> viewModel.toggleProductFavorite(p) },
+                            onInquireProduct = { p -> viewModel.startProductInquiry(p) }
                         )
 
                         2 -> UpdatesScreen(
@@ -255,7 +268,9 @@ fun YagaApp(
                             onTogglePrivacy = { setting -> viewModel.togglePrivacySetting(setting) },
                             onOpenEditProfile = { viewModel.toggleEditProfileDialog(true) },
                             onOpenSettings = { viewModel.toggleSettingsScreen(true) },
+                            onOpenSellerDashboard = { viewModel.toggleSellerDashboard(true) },
                             onOpenMarketplaceListings = { viewModel.selectTab(1) },
+                            onOpenMyOrders = { viewModel.toggleMyOrders(true) },
                             onResetOnboarding = { viewModel.logoutAndReset() }
                         )
                     }
@@ -290,6 +305,18 @@ fun YagaApp(
                     onDeleteAccount = {
                         viewModel.deleteAccount()
                     },
+                    isBackingUp = isBackingUp,
+                    isRestoring = isRestoring,
+                    backupStatusMessage = backupStatusMessage,
+                    onBackupNow = {
+                        viewModel.triggerChatBackup { _, _ -> }
+                    },
+                    onRestoreNow = {
+                        viewModel.triggerChatRestore { _, _ -> }
+                    },
+                    onDismissBackupStatus = {
+                        viewModel.clearBackupStatusMessage()
+                    },
                     onBack = { viewModel.toggleSettingsScreen(false) }
                 )
             }
@@ -308,9 +335,41 @@ fun YagaApp(
                     }
                 )
             }
+
+            if (showSellerDashboard) {
+                SellerDashboardScreen(
+                    products = products,
+                    orders = orders,
+                    userProfile = currentUser,
+                    allConversations = conversations,
+                    onCreateListing = { viewModel.toggleCreateProductDialog(true) },
+                    onRespondToReview = { orderId, response -> viewModel.respondToOrderReview(orderId, response) },
+                    onRefresh = { viewModel.refreshSellerDashboard() },
+                    onSelectConversation = { convId ->
+                        viewModel.openConversation(convId)
+                        viewModel.toggleSellerDashboard(false)
+                    },
+                    onBack = { viewModel.toggleSellerDashboard(false) }
+                )
+            }
+
+            if (showMyOrders) {
+                MyOrdersScreen(
+                    orders = orders,
+                    userId = currentUser?.userId,
+                    onSubmitReview = { order, rating, comment -> viewModel.submitOrderReview(order, rating, comment) },
+                    onBack = { viewModel.toggleMyOrders(false) }
+                )
+            }
             activeConversationId?.let { convId ->
                 val activeConv = conversations.firstOrNull { it.conversationId == convId }
                 val activeMessages by viewModel.getMessagesForConversation(convId).collectAsStateWithLifecycle(emptyList())
+
+                LaunchedEffect(convId, activeMessages) {
+                    if (activeMessages.any { !it.isOutgoing && it.status != "READ" }) {
+                        viewModel.openConversation(convId)
+                    }
+                }
 
                 ChatDetailScreen(
                     conversation = activeConv,
@@ -318,6 +377,7 @@ fun YagaApp(
                     products = products,
                     currentUser = currentUser,
                     onSendMessage = { text, mediaUrl, mediaType -> viewModel.sendMessage(convId, text, mediaUrl, mediaType) },
+                    onToggleReaction = { msgId, emoji -> viewModel.toggleMessageReaction(msgId, emoji) },
                     onStartCall = { name, phone, isVideo -> viewModel.startCall(name, phone, isVideo) },
                     onUpdateGroupMembers = { id, members, admins, count -> viewModel.updateGroupMembers(id, members, admins, count) },
                     onUpdateGroupDetails = { id, title, desc -> viewModel.updateGroupDetails(id, title, desc) },
@@ -329,7 +389,10 @@ fun YagaApp(
             selectedProduct?.let { product ->
                 ProductDetailScreen(
                     product = product,
-                    onPlaceOrder = { viewModel.placeOrder(product) },
+                    onPlaceOrder = { qty, address, payment, notes ->
+                        viewModel.placeOrder(product, qty, address, payment, notes)
+                    },
+                    onToggleFavorite = { viewModel.toggleProductFavorite(product) },
                     onBack = { viewModel.closeProductDetail() }
                 )
             }
@@ -346,8 +409,8 @@ fun YagaApp(
 
             if (showCreateProduct) {
                 CreateListingDialog(
-                    onCreateProduct = { title, desc, price, cat, loc ->
-                        viewModel.createProduct(title, desc, price, cat, loc)
+                    onCreateProduct = { title, desc, price, cat, loc, imageUrls, condition, stockCount ->
+                        viewModel.createProduct(title, desc, price, cat, loc, imageUrls, condition, stockCount)
                     },
                     onDismiss = { viewModel.toggleCreateProductDialog(false) }
                 )

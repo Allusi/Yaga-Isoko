@@ -12,6 +12,12 @@ interface StoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStory(story: StoryEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStories(stories: List<StoryEntity>)
+
+    @Query("SELECT * FROM stories LIMIT 1")
+    suspend fun getAnyStoryDirect(): StoryEntity?
+
     @Query("UPDATE stories SET viewsCount = viewsCount + 1 WHERE storyId = :storyId")
     suspend fun incrementViewCount(storyId: String)
 }

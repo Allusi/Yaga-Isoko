@@ -36,12 +36,15 @@ fun ProfileScreen(
     onTogglePrivacy: (String) -> Unit,
     onOpenEditProfile: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSellerDashboard: () -> Unit,
     onOpenMarketplaceListings: () -> Unit,
+    onOpenMyOrders: () -> Unit,
     onResetOnboarding: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showQrDialog by remember { mutableStateOf(false) }
+    var showCreateShopPrompt by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -287,6 +290,36 @@ fun ProfileScreen(
                         }
                         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondaryLight)
                     }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                    // My Orders Shortcut
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenMyOrders() }
+                            .testTag("profile_orders_shortcut"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = EmeraldPrimary.copy(alpha = 0.15f),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.LocalShipping, contentDescription = null, tint = EmeraldPrimary)
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Text("My Orders & Reviews", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("Track your purchases and leave reviews", fontSize = 12.sp, color = TextSecondaryLight)
+                            }
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondaryLight)
+                    }
                 }
             }
 
@@ -327,7 +360,12 @@ fun ProfileScreen(
                         val isBusiness = user?.accountType == "BUSINESS"
                         FilterChip(
                             selected = isBusiness,
-                            onClick = { onSwitchAccountType("BUSINESS") },
+                            onClick = {
+                                onSwitchAccountType("BUSINESS")
+                                if (user?.businessName.isNullOrBlank()) {
+                                    showCreateShopPrompt = true
+                                }
+                            },
                             label = { Text("Business Profile") },
                             leadingIcon = { Icon(Icons.Default.BusinessCenter, contentDescription = null) },
                             modifier = Modifier
@@ -364,6 +402,25 @@ fun ProfileScreen(
                         ProfileDetailRow(label = "CATEGORY", value = user.businessCategory.ifBlank { "Electronics & Gadgets" })
                         ProfileDetailRow(label = "ADDRESS", value = user.businessAddress.ifBlank { "Avenue de l'Indépendance, Bujumbura" })
                         ProfileDetailRow(label = "BUSINESS HOURS", value = user.businessHours.ifBlank { "Mon - Sat: 8:00 AM - 7:00 PM" })
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Button(
+                            onClick = {
+                                if (user?.businessName.isNullOrBlank()) {
+                                    showCreateShopPrompt = true
+                                } else {
+                                    onOpenSellerDashboard()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Open Seller Dashboard", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -520,6 +577,51 @@ fun ProfileScreen(
             dismissButton = {
                 TextButton(onClick = { showQrDialog = false }) {
                     Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showCreateShopPrompt) {
+        AlertDialog(
+            onDismissRequest = { showCreateShopPrompt = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Storefront,
+                    contentDescription = null,
+                    tint = GoldAccent,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Create Business Shop",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "You haven't set up your business details yet. To list products in the marketplace and manage orders, please configure your shop name, category, and address for business purposes.",
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCreateShopPrompt = false
+                        onOpenEditProfile()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Create Shop Now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateShopPrompt = false }) {
+                    Text("Maybe Later")
                 }
             }
         )

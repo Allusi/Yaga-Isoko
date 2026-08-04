@@ -52,6 +52,12 @@ fun SettingsScreen(
     onEditProfileClick: () -> Unit,
     onResetOnboarding: () -> Unit,
     onDeleteAccount: () -> Unit = {},
+    isBackingUp: Boolean = false,
+    isRestoring: Boolean = false,
+    backupStatusMessage: String? = null,
+    onBackupNow: () -> Unit = {},
+    onRestoreNow: () -> Unit = {},
+    onDismissBackupStatus: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -60,8 +66,10 @@ fun SettingsScreen(
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showRestoreConfirmDialog by remember { mutableStateOf(false) }
     var showLegalModal by remember { mutableStateOf<String?>(null) } // "TERMS" or "PRIVACY" or null
     var showSecurityModal by remember { mutableStateOf(false) }
+    var autoBackupWifiOnly by remember { mutableStateOf(true) }
 
     // Dropdown expanded states
     var themeExpanded by remember { mutableStateOf(false) }
@@ -221,6 +229,179 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // SECTION: CHAT BACKUP & CLOUD RESTORE
+            SettingsSectionHeader(title = "CHAT BACKUP & CLOUD RESTORE", icon = Icons.Default.CloudSync)
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    // Status Badge Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = EmeraldContainer,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudDone,
+                                    contentDescription = null,
+                                    tint = EmeraldPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Encrypted Cloud Storage",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            val lastBackupTime = user?.lastBackupTime ?: 0L
+                            val lastBackupText = if (lastBackupTime > 0) {
+                                val sdf = java.text.SimpleDateFormat("MMM dd, yyyy • HH:mm", java.util.Locale.getDefault())
+                                "Last Backup: ${sdf.format(java.util.Date(lastBackupTime))}"
+                            } else {
+                                "Last Backup: Never"
+                            }
+                            Text(
+                                text = lastBackupText,
+                                fontSize = 12.sp,
+                                color = TextSecondaryLight
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = OnlineGreen.copy(alpha = 0.15f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(OnlineGreen)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Ready", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OnlineGreen)
+                            }
+                        }
+                    }
+
+                    // Status Message Banner if present
+                    if (!backupStatusMessage.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldPrimary.copy(alpha = 0.1f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Info, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = backupStatusMessage,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = onDismissBackupStatus, modifier = Modifier.size(24.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondaryLight, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Backup & Restore Action Buttons
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onBackupNow,
+                            enabled = !isBackingUp && !isRestoring,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("backup_now_button")
+                        ) {
+                            if (isBackingUp) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Backing up...", fontSize = 12.sp)
+                            } else {
+                                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Backup Now", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { showRestoreConfirmDialog = true },
+                            enabled = !isBackingUp && !isRestoring,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldPrimary),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldPrimary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("restore_chats_button")
+                        ) {
+                            if (isRestoring) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = EmeraldPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Restoring...", fontSize = 12.sp)
+                            } else {
+                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Restore History", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                    SettingsSwitchRow(
+                        title = "Auto-Backup on Wi-Fi",
+                        subtitle = "Automatically upload daily snapshots over Wi-Fi",
+                        checked = autoBackupWifiOnly,
+                        onCheckedChange = { autoBackupWifiOnly = it },
+                        testTag = "auto_backup_switch"
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
 
             Spacer(modifier = Modifier.height(20.dp))
 
@@ -631,6 +812,36 @@ fun SettingsScreen(
     }
 
     // Dialogs & Modals
+    if (showRestoreConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestoreConfirmDialog = false },
+            icon = { Icon(Icons.Default.CloudDownload, contentDescription = null, tint = EmeraldPrimary) },
+            title = { Text("Restore Chat History?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This will retrieve your saved conversations and message history from cloud storage and restore them across your devices.",
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRestoreConfirmDialog = false
+                        onRestoreNow()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                ) {
+                    Text("Restore Now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     if (showClearCacheDialog) {
         AlertDialog(
             onDismissRequest = { showClearCacheDialog = false },

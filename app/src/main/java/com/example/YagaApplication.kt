@@ -11,7 +11,14 @@ import java.util.concurrent.TimeUnit
 class YagaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        instance = this
+        com.example.util.NotificationHelper.init(this)
         setupContactSyncWorker()
+    }
+
+    companion object {
+        lateinit var instance: YagaApplication
+            private set
     }
 
     private fun setupContactSyncWorker() {

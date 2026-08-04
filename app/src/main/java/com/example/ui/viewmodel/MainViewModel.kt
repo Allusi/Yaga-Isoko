@@ -336,6 +336,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showSettingsScreen = MutableStateFlow(false)
     val showSettingsScreen: StateFlow<Boolean> = _showSettingsScreen.asStateFlow()
 
+    private val _showSellerDashboard = MutableStateFlow(false)
+    val showSellerDashboard: StateFlow<Boolean> = _showSellerDashboard.asStateFlow()
+
+    private val _showMyOrders = MutableStateFlow(false)
+    val showMyOrders: StateFlow<Boolean> = _showMyOrders.asStateFlow()
+
     private val _showEditProfileDialog = MutableStateFlow(false)
     val showEditProfileDialog: StateFlow<Boolean> = _showEditProfileDialog.asStateFlow()
 
@@ -386,6 +392,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedCategory: StateFlow<String> = _selectedCategory.asStateFlow()
 
     init {
+        com.example.util.NotificationHelper.isEnabled = _notificationsEnabled.value
+        com.example.util.NotificationHelper.chatAlertsEnabled = _chatAlerts.value
+        com.example.util.NotificationHelper.marketAlertsEnabled = _marketAlerts.value
+
         viewModelScope.launch {
             val user = repository.getCurrentUserDirect()
             if (user != null && user.isOnboarded && !user.email.isNullOrBlank() && !user.name.isNullOrBlank() && !user.phone.isNullOrBlank()) {
@@ -407,6 +417,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         repository.syncPresenceOfConversations()
                         repository.syncConversationParticipantNames()
                         repository.syncAllMessages()
+                        repository.fetchProductsAndSync()
                     }
                 } catch (e: Exception) {
                     android.util.Log.e("MainViewModel", "Error in global background polling: ${e.message}")
@@ -629,6 +640,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeConversationId.value = null
         _selectedProduct.value = null
         repository.stopRealtimeSync()
+        if (tabIndex == 0) {
+            viewModelScope.launch {
+                try {
+                    repository.syncPresenceOfConversations()
+                } catch (e: Exception) {
+                    // Ignore
+                }
+            }
+        }
     }
 
     // Chat actions
@@ -636,6 +656,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeConversationId.value = id
         viewModelScope.launch {
             repository.markConversationRead(id)
+            try {
+                repository.syncPresenceOfConversations()
+            } catch (e: Exception) {
+                // Ignore
+            }
         }
     }
 
@@ -652,6 +677,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (text.isBlank() && mediaUrl.isBlank()) return
         viewModelScope.launch {
             repository.sendMessage(conversationId, text, mediaUrl, mediaType)
+        }
+    }
+
+    fun toggleMessageReaction(messageId: String, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleMessageReaction(messageId, emoji)
+        }
+    }
+
+    fun togglePinConversation(conversationId: String) {
+        viewModelScope.launch {
+            repository.togglePinConversation(conversationId)
+        }
+    }
+
+    fun toggleUnreadConversation(conversationId: String) {
+        viewModelScope.launch {
+            repository.toggleUnreadConversation(conversationId)
+        }
+    }
+
+    fun deleteConversation(conversationId: String) {
+        viewModelScope.launch {
+            repository.deleteConversation(conversationId)
         }
     }
 
@@ -723,6 +772,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedCategory.value = category
     }
 
+    fun toggleProductFavorite(product: ProductEntity) {
+        viewModelScope.launch {
+            repository.toggleProductFavorite(product.productId, !product.isFavorite)
+        }
+    }
+
     fun openProductDetail(product: ProductEntity) {
         _selectedProduct.value = product
     }
@@ -735,18 +790,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _showCreateProductDialog.value = show
     }
 
-    fun createProduct(title: String, description: String, price: Double, category: String, location: String) {
+    fun createProduct(
+        title: String,
+        description: String,
+        price: Double,
+        category: String,
+        location: String,
+        imageUrls: List<String>,
+        condition: String,
+        stockCount: Int
+    ) {
         viewModelScope.launch {
-            repository.createProduct(title, description, price, category, location)
+            repository.createProduct(getApplication(), title, description, price, category, location, imageUrls, condition, stockCount)
             _showCreateProductDialog.value = false
+            refreshSellerDashboard()
         }
     }
 
-    fun placeOrder(product: ProductEntity) {
+    fun refreshSellerDashboard() {
+        val user = currentUser.value ?: return
         viewModelScope.launch {
-            repository.placeOrder(product)
+            repository.fetchSellerOrdersAndSync(user.userId)
+            repository.fetchProductsAndSync()
+        }
+    }
+
+    fun respondToOrderReview(orderId: String, response: String) {
+        viewModelScope.launch {
+            repository.respondToOrderReview(orderId, response)
+            currentUser.value?.userId?.let { sellerId ->
+                repository.fetchSellerOrdersAndSync(sellerId)
+            }
+        }
+    }
+
+    fun placeOrder(
+        product: ProductEntity,
+        quantity: Int = 1,
+        deliveryAddress: String = "Bujumbura Mairie",
+        paymentMethod: String = "Pay on Delivery (COD)",
+        notes: String = ""
+    ) {
+        viewModelScope.launch {
+            repository.placeOrder(product, quantity, deliveryAddress, paymentMethod, notes)
             _selectedProduct.value = null
             _currentTab.value = 0 // navigate to chat to view inquiry
+            val bId = currentUser.value?.userId ?: "usr_self_101"
+            _activeConversationId.value = "conv_order_" + product.productId + "_" + bId
+        }
+    }
+
+    fun startProductInquiry(product: ProductEntity) {
+        viewModelScope.launch {
+            repository.startProductInquiry(product)
+            _selectedProduct.value = null
+            _currentTab.value = 0 // navigate to chat to view inquiry
+            val bId = currentUser.value?.userId ?: "usr_self_101"
+            _activeConversationId.value = "shop_inquiry_" + product.productId + "_" + bId
+        }
+    }
+
+    fun submitOrderReview(order: OrderEntity, rating: Int, comment: String) {
+        viewModelScope.launch {
+            repository.submitOrderReview(order.orderId, rating, comment)
         }
     }
 
@@ -778,6 +884,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _showSettingsScreen.value = show
     }
 
+    fun toggleSellerDashboard(show: Boolean) {
+        _showSellerDashboard.value = show
+    }
+
+    fun toggleMyOrders(show: Boolean) {
+        _showMyOrders.value = show
+    }
+
     fun toggleEditProfileDialog(show: Boolean) {
         _showEditProfileDialog.value = show
     }
@@ -800,14 +914,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleNotifications(enabled: Boolean) {
         _notificationsEnabled.value = enabled
+        com.example.util.NotificationHelper.isEnabled = enabled
     }
 
     fun toggleChatAlerts(enabled: Boolean) {
         _chatAlerts.value = enabled
+        com.example.util.NotificationHelper.chatAlertsEnabled = enabled
     }
 
     fun toggleMarketAlerts(enabled: Boolean) {
         _marketAlerts.value = enabled
+        com.example.util.NotificationHelper.marketAlertsEnabled = enabled
     }
 
     fun setMediaAutoDownload(option: String) {
@@ -904,5 +1021,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             repository.saveUser(updated)
         }
+    }
+
+    private val _isBackingUp = MutableStateFlow(false)
+    val isBackingUp: StateFlow<Boolean> = _isBackingUp.asStateFlow()
+
+    private val _isRestoring = MutableStateFlow(false)
+    val isRestoring: StateFlow<Boolean> = _isRestoring.asStateFlow()
+
+    private val _backupStatusMessage = MutableStateFlow<String?>(null)
+    val backupStatusMessage: StateFlow<String?> = _backupStatusMessage.asStateFlow()
+
+    fun triggerChatBackup(onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            _isBackingUp.value = true
+            val result = repository.backupChatHistoryToCloud()
+            _isBackingUp.value = false
+            result.onSuccess { summary ->
+                val dateStr = java.text.SimpleDateFormat("MMM dd, yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date(summary.timestamp))
+                val msg = "Cloud Backup successful! Saved ${summary.conversationsCount} chats and ${summary.messagesCount} messages (${summary.dataSizeKb} KB) on $dateStr."
+                _backupStatusMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                val errorMsg = "Backup failed: ${err.message ?: "Unknown error"}"
+                _backupStatusMessage.value = errorMsg
+                onResult(false, errorMsg)
+            }
+        }
+    }
+
+    fun triggerChatRestore(onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            _isRestoring.value = true
+            val result = repository.restoreChatHistoryFromCloud()
+            _isRestoring.value = false
+            result.onSuccess { summary ->
+                val msg = "Restored ${summary.conversationsRestored} conversations and ${summary.messagesRestored} messages from Cloud Backup!"
+                _backupStatusMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                val errorMsg = "Restore failed: ${err.message ?: "Unknown error"}"
+                _backupStatusMessage.value = errorMsg
+                onResult(false, errorMsg)
+            }
+        }
+    }
+
+    fun clearBackupStatusMessage() {
+        _backupStatusMessage.value = null
     }
 }

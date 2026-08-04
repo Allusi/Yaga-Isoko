@@ -13,5 +13,6 @@ data class MessageEntity(
     val mediaType: String = "NONE", // NONE, IMAGE, DOCUMENT
     val timestamp: Long = System.currentTimeMillis(),
     val status: String = "READ", // SENT, DELIVERED, READ
-    val isOutgoing: Boolean = true
+    val isOutgoing: Boolean = true,
+    val reactions: String = ""
 )
