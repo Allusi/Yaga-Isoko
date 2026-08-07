@@ -72,6 +72,12 @@ fun MarketplaceScreen(
     onCreateListing: () -> Unit,
     onToggleFavorite: ((ProductEntity) -> Unit)? = null,
     onInquireProduct: ((ProductEntity) -> Unit)? = null,
+    onPlaceOrder: ((ProductEntity, Int, String, String, String) -> Unit)? = null,
+    onOpenMyOrders: (() -> Unit)? = null,
+    cartItems: List<Pair<ProductEntity, Int>> = emptyList(),
+    onAddToCart: ((ProductEntity, Int) -> Unit)? = null,
+    onRemoveFromCart: ((String) -> Unit)? = null,
+    onClearCart: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val categories = listOf("ALL", "FAVORITES", "Electronics", "Fashion & Crafts", "Food & Grocery", "Home & Electronics", "Services", "Vehicles")
@@ -83,6 +89,7 @@ fun MarketplaceScreen(
     var maxPriceFilter by remember { mutableStateOf<Double?>(null) }
     var inStockOnlyFilter by remember { mutableStateOf(false) }
     var showAiInsights by remember { mutableStateOf(true) }
+    var isSearching by remember { mutableStateOf(false) }
 
     // Modals
     var showShoppingBucketSheet by remember { mutableStateOf(false) }
@@ -90,8 +97,9 @@ fun MarketplaceScreen(
     var productToOrderNow by remember { mutableStateOf<ProductEntity?>(null) }
     var orderSuccessMessage by remember { mutableStateOf<String?>(null) }
 
-    // Shopping Bucket / Cart state
-    val cartItems = remember { mutableStateListOf<Pair<ProductEntity, Int>>() }
+    // Shopping Bucket / Cart state (supports ViewModel sync & local fallback)
+    val localCartItems = remember { mutableStateListOf<Pair<ProductEntity, Int>>() }
+    val activeCartItems = if (cartItems.isNotEmpty()) cartItems else localCartItems
 
     val filteredProducts = remember(
         products, searchQuery, selectedCategory, currentSort, verifiedOnlyFilter, maxPriceFilter, inStockOnlyFilter
@@ -123,31 +131,57 @@ fun MarketplaceScreen(
     }
 
     val favoritesCount = remember(products) { products.count { it.isFavorite } }
-    val cartTotalItems = remember(cartItems) { cartItems.sumOf { it.second } }
+    val cartTotalItems = remember(activeCartItems) { activeCartItems.sumOf { it.second } }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Isoko", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = GoldAccent)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(color = GoldAccent.copy(0.2f), shape = RoundedCornerShape(6.dp)) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Verified, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(11.dp))
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text("MARKETPLACE", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = GoldAccent)
+                    if (isSearching) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            placeholder = { Text("Search coffee, smartphones...", fontSize = 13.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldPrimary,
+                                unfocusedBorderColor = Color.LightGray.copy(0.4f)
+                            ),
+                            trailingIcon = {
+                                IconButton(onClick = { isSearching = false }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close search")
                                 }
                             }
+                        )
+                    } else {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Isoko", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = GoldAccent)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(color = GoldAccent.copy(0.2f), shape = RoundedCornerShape(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.Verified, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(11.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("MARKETPLACE", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = GoldAccent)
+                                    }
+                                }
+                            }
+                            Text("${products.size} Live Items • Direct WhatsApp Messaging", fontSize = 11.sp, color = TextSecondaryLight)
                         }
-                        Text("${products.size} Live Items • Direct WhatsApp Messaging", fontSize = 11.sp, color = TextSecondaryLight)
                     }
                 },
                 actions = {
+                    IconButton(onClick = { isSearching = true }) {
+                        Icon(Icons.Default.Search, contentDescription = "Search", tint = EmeraldPrimary)
+                    }
+
                     // View Mode Switcher Icon
                     IconButton(
                         onClick = {
@@ -222,39 +256,6 @@ fun MarketplaceScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Search Field
-            var isSearching by remember { mutableStateOf(false) }
-
-            if (isSearching) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Search coffee, smartphones, TukTuk, crafts...", fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondaryLight) },
-                    trailingIcon = {
-                        IconButton(onClick = { isSearching = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close search")
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = GoldAccent,
-                        unfocusedBorderColor = Color.LightGray.copy(0.6f),
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(0.4f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(0.4f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .testTag("marketplace_search_input")
-                )
-            } else {
-                IconButton(onClick = { isSearching = true }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Icon(Icons.Default.Search, contentDescription = "Search", tint = EmeraldPrimary)
-                }
-            }
-
             // Category Chips Row
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -537,11 +538,12 @@ fun MarketplaceScreen(
                                 onInquire = { onInquireProduct?.invoke(product) },
                                 onOrderNow = { productToOrderNow = product },
                                 onAddToCart = {
-                                    val idx = cartItems.indexOfFirst { it.first.productId == product.productId }
+                                    onAddToCart?.invoke(product, 1)
+                                    val idx = localCartItems.indexOfFirst { it.first.productId == product.productId }
                                     if (idx >= 0) {
-                                        cartItems[idx] = cartItems[idx].copy(second = cartItems[idx].second + 1)
+                                        localCartItems[idx] = localCartItems[idx].copy(second = localCartItems[idx].second + 1)
                                     } else {
-                                        cartItems.add(product to 1)
+                                        localCartItems.add(product to 1)
                                     }
                                     orderSuccessMessage = "Added '${product.title}' to Shopping Bucket!"
                                 }
@@ -562,11 +564,12 @@ fun MarketplaceScreen(
                                 onInquire = { onInquireProduct?.invoke(product) },
                                 onOrderNow = { productToOrderNow = product },
                                 onAddToCart = {
-                                    val idx = cartItems.indexOfFirst { it.first.productId == product.productId }
+                                    onAddToCart?.invoke(product, 1)
+                                    val idx = localCartItems.indexOfFirst { it.first.productId == product.productId }
                                     if (idx >= 0) {
-                                        cartItems[idx] = cartItems[idx].copy(second = cartItems[idx].second + 1)
+                                        localCartItems[idx] = localCartItems[idx].copy(second = localCartItems[idx].second + 1)
                                     } else {
-                                        cartItems.add(product to 1)
+                                        localCartItems.add(product to 1)
                                     }
                                     orderSuccessMessage = "Added '${product.title}' to Shopping Bucket!"
                                 }
@@ -683,7 +686,7 @@ fun MarketplaceScreen(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 
-                if (cartItems.isEmpty()) {
+                if (activeCartItems.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -698,7 +701,7 @@ fun MarketplaceScreen(
                         }
                     }
                 } else {
-                    val grandTotal = cartItems.sumOf { it.first.price * it.second }
+                    val grandTotal = activeCartItems.sumOf { it.first.price * it.second }
 
                     LazyColumn(
                         modifier = Modifier
@@ -706,7 +709,7 @@ fun MarketplaceScreen(
                             .heightIn(max = 280.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(cartItems) { (prod, qty) ->
+                        items(activeCartItems) { (prod, qty) ->
                             Card(
                                 shape = RoundedCornerShape(12.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -722,7 +725,10 @@ fun MarketplaceScreen(
                                     Text("x$qty", fontWeight = FontWeight.Bold, color = EmeraldPrimary, fontSize = 14.sp)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     IconButton(
-                                        onClick = { cartItems.removeIf { it.first.productId == prod.productId } },
+                                        onClick = {
+                                            onRemoveFromCart?.invoke(prod.productId)
+                                            localCartItems.removeIf { it.first.productId == prod.productId }
+                                        },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color.Red, modifier = Modifier.size(18.dp))
@@ -747,7 +753,7 @@ fun MarketplaceScreen(
 
                     Button(
                         onClick = {
-                            val first = cartItems.firstOrNull()?.first
+                            val first = activeCartItems.firstOrNull()?.first
                             if (first != null) {
                                 productToOrderNow = first
                             }
@@ -886,9 +892,16 @@ fun MarketplaceScreen(
             product = prod,
             onDismiss = { productToOrderNow = null },
             onConfirmOrder = { qty, address, payment, notes ->
-                onInquireProduct?.invoke(prod)
-                orderSuccessMessage = "Order placed & synced to Supabase! Reference: #ORD-${System.currentTimeMillis().toString().takeLast(6)}. Seller ${prod.sellerName} notified."
+                onPlaceOrder?.invoke(prod, qty, address, payment, notes)
+                orderSuccessMessage = "Order placed & synced! Reference: #ORD-${System.currentTimeMillis().toString().takeLast(6)}."
+            },
+            onChatSeller = { p ->
                 productToOrderNow = null
+                onInquireProduct?.invoke(p)
+            },
+            onViewOrders = {
+                productToOrderNow = null
+                onOpenMyOrders?.invoke()
             }
         )
     }
@@ -900,8 +913,12 @@ fun MarketplaceScreen(
 fun OrderCheckoutDialog(
     product: ProductEntity,
     onDismiss: () -> Unit,
-    onConfirmOrder: (quantity: Int, deliveryAddress: String, paymentMethod: String, notes: String) -> Unit
+    onConfirmOrder: (quantity: Int, deliveryAddress: String, paymentMethod: String, notes: String) -> Unit,
+    onChatSeller: ((ProductEntity) -> Unit)? = null,
+    onViewOrders: (() -> Unit)? = null
 ) {
+    var isOrderPlaced by remember { mutableStateOf(false) }
+    var placedOrderRef by remember { mutableStateOf("") }
     var quantity by remember { mutableIntStateOf(1) }
     var deliveryProvince by remember { mutableStateOf("Bujumbura Mairie (Rohero/Bwiza/Nyakabiga)") }
     var paymentMethod by remember { mutableStateOf("Pay on Delivery (COD)") }
@@ -958,173 +975,303 @@ fun OrderCheckoutDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.ShoppingBag, contentDescription = null, tint = EmeraldPrimary)
+                Icon(
+                    if (isOrderPlaced) Icons.Default.CheckCircle else Icons.Default.ShoppingBag,
+                    contentDescription = null,
+                    tint = if (isOrderPlaced) EmeraldPrimary else GoldAccent
+                )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Instant Order Checkout", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-            ) {
-                // Item Details Box
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(product.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text("Seller: ${product.sellerName} • Location: ${product.location}", fontSize = 12.sp, color = TextSecondaryLight)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "${(product.price * quantity).toInt()} ${product.currency}",
-                            color = EmeraldPrimary,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Quantity Selector
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Quantity:", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Spacer(modifier = Modifier.weight(1f))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedIconButton(
-                            onClick = { if (quantity > 1) quantity-- },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(Icons.Default.Remove, contentDescription = "Decrease", modifier = Modifier.size(16.dp))
-                        }
-                        Text("$quantity", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp), fontSize = 16.sp)
-                        OutlinedIconButton(
-                            onClick = { if (quantity < product.stockCount) quantity++ },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "Increase", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Delivery Location Selector
-                Text("Delivery Province / Area:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Spacer(modifier = Modifier.height(4.dp))
-                provinces.forEach { prov ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { deliveryProvince = prov }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = (deliveryProvince == prov),
-                            onClick = { deliveryProvince = prov },
-                            colors = RadioButtonDefaults.colors(selectedColor = EmeraldPrimary)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(prov, fontSize = 12.sp)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Payment Method Selector with Dimming for Lumicash & Ecocash
-                Text("Payment Method:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-                
-                paymentOptions.forEach { opt ->
-                    val isSelected = paymentMethod == opt.id
-                    val alphaValue = if (opt.isDimmed) 0.45f else 1.0f
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) EmeraldContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                        border = androidx.compose.foundation.BorderStroke(
-                            width = if (isSelected) 1.5.dp else 0.5.dp,
-                            color = if (isSelected) EmeraldPrimary else Color.Gray.copy(alpha = 0.3f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp)
-                            .clickable { paymentMethod = opt.id }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                .alpha(alphaValue),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = isSelected,
-                                onClick = { paymentMethod = opt.id },
-                                colors = RadioButtonDefaults.colors(selectedColor = EmeraldPrimary)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        opt.label,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
-                                    )
-                                    opt.badgeText?.let { badge ->
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            color = if (opt.isDimmed) Color.Gray.copy(alpha = 0.2f) else EmeraldPrimary.copy(alpha = 0.15f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                badge,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (opt.isDimmed) Color.Gray else EmeraldPrimary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(opt.subtitle, fontSize = 10.sp, color = TextSecondaryLight)
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    placeholder = { Text("Special delivery instructions...", fontSize = 12.sp) },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    if (isOrderPlaced) "Order Placed Successfully!" else "Instant Order Checkout",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
                 )
             }
         },
+        text = {
+            if (isOrderPlaced) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = "Success",
+                            tint = EmeraldPrimary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        "Order Reference: $placedOrderRef",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                        color = EmeraldPrimary
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                product.title,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Seller: ${product.sellerName}", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text("Quantity: $quantity", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text("Delivery: $deliveryProvince", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text("Payment: $paymentMethod", fontSize = 12.sp, color = TextSecondaryLight)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            HorizontalDivider()
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Total Amount:", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                Text(
+                                    "${(product.price * quantity).toInt()} ${product.currency}",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.sp,
+                                    color = EmeraldPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Surface(
+                        color = EmeraldPrimary.copy(alpha = 0.1f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            "Your order has been recorded and synced with ${product.sellerName}. You can track it under My Orders or click below to message the seller directly.",
+                            fontSize = 11.sp,
+                            color = TextSecondaryLight,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    // Item Details Box
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(product.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text("Seller: ${product.sellerName} • Location: ${product.location}", fontSize = 12.sp, color = TextSecondaryLight)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "${(product.price * quantity).toInt()} ${product.currency}",
+                                color = EmeraldPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Quantity Selector
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Quantity:", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Spacer(modifier = Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedIconButton(
+                                onClick = { if (quantity > 1) quantity-- },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Decrease", modifier = Modifier.size(16.dp))
+                            }
+                            Text("$quantity", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp), fontSize = 16.sp)
+                            OutlinedIconButton(
+                                onClick = { if (quantity < product.stockCount) quantity++ },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Increase", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Delivery Location Selector
+                    Text("Delivery Province / Area:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    provinces.forEach { prov ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { deliveryProvince = prov }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = (deliveryProvince == prov),
+                                onClick = { deliveryProvince = prov },
+                                colors = RadioButtonDefaults.colors(selectedColor = EmeraldPrimary)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(prov, fontSize = 12.sp)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Payment Method Selector
+                    Text("Payment Method:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    paymentOptions.forEach { opt ->
+                        val isSelected = paymentMethod == opt.id
+                        val alphaValue = if (opt.isDimmed) 0.45f else 1.0f
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) EmeraldContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = if (isSelected) 1.5.dp else 0.5.dp,
+                                color = if (isSelected) EmeraldPrimary else Color.Gray.copy(alpha = 0.3f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .clickable { paymentMethod = opt.id }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .alpha(alphaValue),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = { paymentMethod = opt.id },
+                                    colors = RadioButtonDefaults.colors(selectedColor = EmeraldPrimary)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            opt.label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+                                        )
+                                        opt.badgeText?.let { badge ->
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                color = if (opt.isDimmed) Color.Gray.copy(alpha = 0.2f) else EmeraldPrimary.copy(alpha = 0.15f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    badge,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (opt.isDimmed) Color.Gray else EmeraldPrimary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(opt.subtitle, fontSize = 10.sp, color = TextSecondaryLight)
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        placeholder = { Text("Special delivery instructions...", fontSize = 12.sp) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
         confirmButton = {
-            Button(
-                onClick = { onConfirmOrder(quantity, deliveryProvince, paymentMethod, notes) },
-                colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("confirm_order_now_button")
-            ) {
-                Text("Confirm Order (${(product.price * quantity).toInt()} BIF)", fontWeight = FontWeight.Bold)
+            if (isOrderPlaced) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onViewOrders != null) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onViewOrders()
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("My Orders", fontSize = 12.sp)
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onChatSeller?.invoke(product)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("chat_seller_from_order_success")
+                    ) {
+                        Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Chat with Seller", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            } else {
+                Button(
+                    onClick = {
+                        onConfirmOrder(quantity, deliveryProvince, paymentMethod, notes)
+                        placedOrderRef = "#ORD-${System.currentTimeMillis().toString().takeLast(6)}"
+                        isOrderPlaced = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("confirm_order_now_button")
+                ) {
+                    Text("Confirm Order (${(product.price * quantity).toInt()} BIF)", fontWeight = FontWeight.Bold)
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            TextButton(
+                onClick = onDismiss
+            ) {
+                Text(if (isOrderPlaced) "Close" else "Cancel")
             }
         }
     )
@@ -1153,7 +1300,7 @@ fun ProductCardGrid(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(115.dp)
+                    .height(175.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(EmeraldContainer, EmeraldContainer.copy(0.5f))
@@ -1180,7 +1327,7 @@ fun ProductCardGrid(
                         },
                         contentDescription = null,
                         tint = EmeraldPrimary,
-                        modifier = Modifier.size(46.dp)
+                        modifier = Modifier.size(54.dp)
                     )
                 }
 
@@ -1199,19 +1346,43 @@ fun ProductCardGrid(
                     }
                 }
 
-                IconButton(
-                    onClick = onToggleFavorite,
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(32.dp)
-                        .testTag("favorite_button_${product.productId}")
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = if (product.isFavorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = "Save Item",
-                        tint = if (product.isFavorite) Color.Red else TextSecondaryLight
-                    )
+                    IconButton(
+                        onClick = onAddToCart,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(GoldAccent)
+                            .testTag("add_to_bucket_quick_${product.productId}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AddShoppingCart,
+                            contentDescription = "Add to Bucket",
+                            tint = Color.Black,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(0.45f))
+                            .testTag("favorite_button_${product.productId}")
+                    ) {
+                        Icon(
+                            imageVector = if (product.isFavorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "Save Item",
+                            tint = if (product.isFavorite) Color.Red else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
                 Surface(
@@ -1268,22 +1439,37 @@ fun ProductCardGrid(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Action Buttons: Order Now & Chat with Seller
+                // Action Buttons: Order Now, + Bucket, Chat Seller
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Button(
                         onClick = onOrderNow,
                         colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
                         shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.1f)
                             .height(34.dp)
                             .testTag("order_now_button_${product.productId}")
                     ) {
-                        Text("Order Now", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        Text("Order", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    }
+
+                    Button(
+                        onClick = onAddToCart,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldContainer, contentColor = EmeraldPrimary),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .height(34.dp)
+                            .testTag("add_to_bucket_button_${product.productId}")
+                    ) {
+                        Icon(Icons.Default.AddShoppingCart, contentDescription = null, modifier = Modifier.size(12.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text("Bucket", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
 
                     OutlinedButton(
@@ -1291,13 +1477,13 @@ fun ProductCardGrid(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldPrimary),
                         shape = RoundedCornerShape(8.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldPrimary),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.9f)
                             .height(34.dp)
                             .testTag("chat_with_seller_button_${product.productId}")
                     ) {
-                        Text("Chat Seller", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Chat", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -1305,7 +1491,7 @@ fun ProductCardGrid(
     }
 }
 
-// List View Product Card with Order Now & Chat with Seller
+// List View Product Card with Order Now & Chat with Seller & Add to Bucket
 @Composable
 fun ProductCardList(
     product: ProductEntity,
@@ -1330,7 +1516,7 @@ fun ProductCardList(
         ) {
             Box(
                 modifier = Modifier
-                    .size(90.dp)
+                    .size(115.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(EmeraldContainer),
                 contentAlignment = Alignment.Center
@@ -1354,7 +1540,7 @@ fun ProductCardList(
                         },
                         contentDescription = null,
                         tint = EmeraldPrimary,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     )
                 }
             }
@@ -1428,15 +1614,27 @@ fun ProductCardList(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Button(
                     onClick = onOrderNow,
                     colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp)
+                    modifier = Modifier.height(30.dp)
                 ) {
-                    Text("Order Now", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Order", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                }
+
+                Button(
+                    onClick = onAddToCart,
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldContainer, contentColor = EmeraldPrimary),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Icon(Icons.Default.AddShoppingCart, contentDescription = null, modifier = Modifier.size(12.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Bucket", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
 
                 OutlinedButton(
@@ -1445,9 +1643,9 @@ fun ProductCardList(
                     shape = RoundedCornerShape(8.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldPrimary),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp)
+                    modifier = Modifier.height(30.dp)
                 ) {
-                    Text("Chat", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Chat", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

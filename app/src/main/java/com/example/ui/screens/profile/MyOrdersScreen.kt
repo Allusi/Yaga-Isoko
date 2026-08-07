@@ -2,6 +2,7 @@ package com.example.ui.screens.profile
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,6 +29,7 @@ fun MyOrdersScreen(
     orders: List<OrderEntity>,
     userId: String?,
     onSubmitReview: (OrderEntity, Int, String) -> Unit,
+    onTrackOrder: (OrderEntity) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -64,7 +66,9 @@ fun MyOrdersScreen(
                     items(myOrders) { order ->
                         Card(
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTrackOrder(order) }
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(

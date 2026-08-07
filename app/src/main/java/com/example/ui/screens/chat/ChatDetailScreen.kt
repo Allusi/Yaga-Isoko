@@ -1,5 +1,6 @@
 package com.example.ui.screens.chat
 
+import com.example.data.local.entity.OrderEntity
 import com.example.ui.components.FullScreenMediaViewerDialog
 import android.Manifest
 import android.content.pm.PackageManager
@@ -824,7 +825,9 @@ fun MessageBubble(
     onImageClick: (String) -> Unit,
     onVideoClick: (String) -> Unit = {},
     onLongClick: () -> Unit = {},
-    onCallClick: (Boolean) -> Unit = {}
+    onCallClick: (Boolean) -> Unit = {},
+    onOrderClick: (OrderEntity) -> Unit = {},
+    orders: List<OrderEntity> = emptyList()
 ) {
     val formatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val timeStr = remember(message.timestamp) { formatter.format(Date(message.timestamp)) }
@@ -1129,6 +1132,24 @@ fun MessageBubble(
                                 fontWeight = FontWeight.SemiBold,
                                 color = TextPrimaryLight
                             )
+
+                            if (message.text.contains("TRANSACTION COMPLETED") || message.text.contains("DEAL CLOSED")) {
+                                val foundOrder = orders.find { message.text.contains(it.productTitle) }
+                                if (foundOrder != null) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Button(
+                                        onClick = { onOrderClick(foundOrder) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Track Order Handling", fontSize = 12.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1291,12 +1312,14 @@ fun ChatDetailScreen(
     conversation: ConversationEntity? = null,
     messages: List<MessageEntity> = emptyList(),
     products: List<ProductEntity> = emptyList(),
+    orders: List<OrderEntity> = emptyList(),
     currentUser: UserEntity? = null,
     onSendMessage: (text: String, mediaUrl: String, mediaType: String) -> Unit = { _, _, _ -> },
     onToggleReaction: (messageId: String, emoji: String) -> Unit = { _, _ -> },
     onStartCall: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onUpdateGroupMembers: (conversationId: String, memberIds: String, adminIds: String, count: Int) -> Unit = { _, _, _, _ -> },
     onUpdateGroupDetails: (conversationId: String, title: String, description: String) -> Unit = { _, _, _ -> },
+    onOrderClick: (OrderEntity) -> Unit = {},
     onTypingStatusChanged: (Boolean) -> Unit = {},
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1305,12 +1328,14 @@ fun ChatDetailScreen(
         conversation = conversation,
         messages = messages,
         products = products,
+        orders = orders,
         currentUser = currentUser,
         onSendMessage = onSendMessage,
         onToggleReaction = onToggleReaction,
         onStartCall = onStartCall,
         onUpdateGroupMembers = onUpdateGroupMembers,
         onUpdateGroupDetails = onUpdateGroupDetails,
+        onOrderClick = onOrderClick,
         onTypingStatusChanged = onTypingStatusChanged,
         onBack = onBack,
         modifier = modifier
@@ -1323,12 +1348,14 @@ fun ChatDetailScreenContent(
     conversation: ConversationEntity?,
     messages: List<MessageEntity>,
     products: List<ProductEntity> = emptyList(),
+    orders: List<OrderEntity> = emptyList(),
     currentUser: UserEntity? = null,
     onSendMessage: (text: String, mediaUrl: String, mediaType: String) -> Unit,
     onToggleReaction: (messageId: String, emoji: String) -> Unit = { _, _ -> },
     onStartCall: (String, String, Boolean) -> Unit,
     onUpdateGroupMembers: (conversationId: String, memberIds: String, adminIds: String, count: Int) -> Unit = { _, _, _, _ -> },
     onUpdateGroupDetails: (conversationId: String, title: String, description: String) -> Unit = { _, _, _ -> },
+    onOrderClick: (OrderEntity) -> Unit = {},
     onTypingStatusChanged: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -2108,6 +2135,8 @@ fun ChatDetailScreenContent(
                             onImageClick = { url -> previewImageUrl = url },
                             onVideoClick = { url -> previewVideoUrl = url },
                             onLongClick = { selectedReactionMessageId = msg.messageId },
+                            onOrderClick = onOrderClick,
+                            orders = orders,
                             onCallClick = { isVideoCall ->
                                 if (conversation != null) {
                                     onStartCall(conversation.participantName, conversation.participantPhone, isVideoCall)

@@ -52,6 +52,46 @@ fun CreateListingDialog(
     var location by remember { mutableStateOf("Bujumbura Mairie") }
     var condition by remember { mutableStateOf("Brand New") }
     var stockStr by remember { mutableStateOf("10") }
+    var attemptSubmitted by remember { mutableStateOf(false) }
+
+    val priceVal = priceStr.toDoubleOrNull()
+    val stockVal = stockStr.toIntOrNull()
+
+    val titleError = remember(title, attemptSubmitted) {
+        if (!attemptSubmitted) null
+        else if (title.trim().isBlank()) "Product title is required"
+        else if (title.trim().length < 3) "Title must be at least 3 characters"
+        else null
+    }
+
+    val priceError = remember(priceStr, attemptSubmitted) {
+        if (!attemptSubmitted) null
+        else if (priceStr.trim().isBlank()) "Price is required"
+        else if (priceVal == null || priceVal <= 0.0) "Enter a valid price (> 0)"
+        else null
+    }
+
+    val stockError = remember(stockStr, attemptSubmitted) {
+        if (!attemptSubmitted) null
+        else if (stockStr.trim().isBlank()) "Stock is required"
+        else if (stockVal == null || stockVal < 1) "Must be at least 1"
+        else null
+    }
+
+    val descriptionError = remember(description, attemptSubmitted) {
+        if (!attemptSubmitted) null
+        else if (description.trim().isBlank()) "Description is required"
+        else if (description.trim().length < 5) "Description must be at least 5 characters"
+        else null
+    }
+
+    val locationError = remember(location, attemptSubmitted) {
+        if (!attemptSubmitted) null
+        else if (location.trim().isBlank()) "Location is required"
+        else null
+    }
+
+    val hasErrors = titleError != null || priceError != null || stockError != null || descriptionError != null || locationError != null
     
     val selectedImageUris = remember { mutableStateListOf<String>() }
 
@@ -78,11 +118,19 @@ fun CreateListingDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val price = priceStr.toDoubleOrNull() ?: 0.0
-                    val stock = stockStr.toIntOrNull() ?: 1
-                    if (title.isNotBlank() && price > 0) {
+                    attemptSubmitted = true
+                    if (!hasErrors && priceVal != null && stockVal != null) {
                         val finalImages = if (selectedImageUris.isEmpty()) listOf(defaultSampleImages.random()) else selectedImageUris.toList()
-                        onCreateProduct(title, description, price, category, location, finalImages, condition, stock)
+                        onCreateProduct(
+                            title.trim(),
+                            description.trim(),
+                            priceVal,
+                            category,
+                            location.trim(),
+                            finalImages,
+                            condition,
+                            stockVal
+                        )
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
@@ -104,6 +152,35 @@ fun CreateListingDialog(
                     .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState())
             ) {
+                if (attemptSubmitted && hasErrors) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Please fix the highlighted errors before publishing.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 Text("Product Images (Multiple allowed)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -168,8 +245,12 @@ fun CreateListingDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Product Title") },
+                    label = { Text("Product Title*") },
                     leadingIcon = { Icon(Icons.Default.Title, contentDescription = null) },
+                    isError = titleError != null,
+                    supportingText = titleError?.let { err ->
+                        { Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -182,9 +263,13 @@ fun CreateListingDialog(
                     OutlinedTextField(
                         value = priceStr,
                         onValueChange = { priceStr = it },
-                        label = { Text("Price (BIF)") },
+                        label = { Text("Price (BIF)*") },
                         leadingIcon = { Icon(Icons.Default.AttachMoney, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = priceError != null,
+                        supportingText = priceError?.let { err ->
+                            { Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -194,9 +279,13 @@ fun CreateListingDialog(
                     OutlinedTextField(
                         value = stockStr,
                         onValueChange = { stockStr = it },
-                        label = { Text("Stock") },
+                        label = { Text("Stock*") },
                         leadingIcon = { Icon(Icons.Default.Inventory, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = stockError != null,
+                        supportingText = stockError?.let { err ->
+                            { Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+                        },
                         singleLine = true,
                         modifier = Modifier.weight(0.7f)
                     )
@@ -255,11 +344,15 @@ fun CreateListingDialog(
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Product Description") },
+                    label = { Text("Product Description*") },
                     leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
+                    isError = descriptionError != null,
+                    supportingText = descriptionError?.let { err ->
+                        { Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(100.dp)
+                        .height(120.dp)
                         .testTag("new_product_desc_input")
                 )
 
@@ -268,8 +361,12 @@ fun CreateListingDialog(
                 OutlinedTextField(
                     value = location,
                     onValueChange = { location = it },
-                    label = { Text("Pickup Location / District") },
+                    label = { Text("Pickup Location / District*") },
                     leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
+                    isError = locationError != null,
+                    supportingText = locationError?.let { err ->
+                        { Text(err, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

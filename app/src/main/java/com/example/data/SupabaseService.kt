@@ -949,31 +949,15 @@ class SupabaseService {
     suspend fun syncOrderToSupabase(order: OrderEntity): Boolean = withContext(Dispatchers.IO) {
         if (!SupabaseConfig.isConfigured()) return@withContext false
 
-        val camelCaseJson = JSONObject().apply {
-            put("orderId", order.orderId)
-            put("productId", order.productId)
-            put("productTitle", order.productTitle)
-            put("productPrice", order.productPrice)
-            put("buyerId", order.buyerId)
-            put("sellerId", order.sellerId)
-            put("sellerName", order.sellerName)
-            put("quantity", order.quantity)
-            put("deliveryAddress", order.deliveryAddress)
-            put("paymentMethod", order.paymentMethod)
-            put("notes", order.notes)
-            put("status", order.status)
-            put("createdAt", order.createdAt)
-            put("rating", order.rating)
-            put("reviewComment", order.reviewComment)
-            put("sellerResponse", order.sellerResponse)
-        }
-
-        val snakeCaseJson = JSONObject().apply {
+        val fullSnakeJson = JSONObject().apply {
+            put("id", order.orderId)
             put("order_id", order.orderId)
             put("product_id", order.productId)
             put("product_title", order.productTitle)
             put("product_price", order.productPrice)
             put("buyer_id", order.buyerId)
+            put("buyer_name", order.buyerName)
+            put("buyer_phone", order.buyerPhone)
             put("seller_id", order.sellerId)
             put("seller_name", order.sellerName)
             put("quantity", order.quantity)
@@ -987,17 +971,56 @@ class SupabaseService {
             put("seller_response", order.sellerResponse)
         }
 
+        val camelCaseJson = JSONObject().apply {
+            put("id", order.orderId)
+            put("orderId", order.orderId)
+            put("productId", order.productId)
+            put("productTitle", order.productTitle)
+            put("productPrice", order.productPrice)
+            put("buyerId", order.buyerId)
+            put("buyerName", order.buyerName)
+            put("buyerPhone", order.buyerPhone)
+            put("sellerId", order.sellerId)
+            put("sellerName", order.sellerName)
+            put("quantity", order.quantity)
+            put("deliveryAddress", order.deliveryAddress)
+            put("paymentMethod", order.paymentMethod)
+            put("notes", order.notes)
+            put("status", order.status)
+            put("createdAt", order.createdAt)
+            put("rating", order.rating)
+            put("reviewComment", order.reviewComment)
+            put("sellerResponse", order.sellerResponse)
+        }
+
+        val standardSnakeJson = JSONObject().apply {
+            put("id", order.orderId)
+            put("order_id", order.orderId)
+            put("product_id", order.productId)
+            put("product_title", order.productTitle)
+            put("product_price", order.productPrice)
+            put("buyer_id", order.buyerId)
+            put("seller_id", order.sellerId)
+            put("quantity", order.quantity)
+            put("status", order.status)
+        }
+
         val baseUrl = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/orders"
 
-        fun executeCall(urlStr: String, bodyStr: String): Boolean {
-            val request = Request.Builder()
+        fun executeCall(urlStr: String, bodyStr: String, method: String = "POST", addPrefer: Boolean = true): Boolean {
+            val reqBuilder = Request.Builder()
                 .url(urlStr)
                 .addHeader("apikey", SupabaseConfig.key)
                 .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
                 .addHeader("Content-Type", "application/json")
-                .addHeader("Prefer", "resolution=merge-duplicates")
-                .post(bodyStr.toRequestBody(jsonMediaType))
-                .build()
+            if (addPrefer) {
+                reqBuilder.addHeader("Prefer", "resolution=merge-duplicates")
+            }
+            val request = if (method == "PATCH") {
+                reqBuilder.patch(bodyStr.toRequestBody(jsonMediaType)).build()
+            } else {
+                reqBuilder.post(bodyStr.toRequestBody(jsonMediaType)).build()
+            }
 
             return try {
                 client.newCall(request).execute().use { response ->
@@ -1012,74 +1035,66 @@ class SupabaseService {
             }
         }
 
+        if (executeCall("$baseUrl?on_conflict=id", fullSnakeJson.toString())) return@withContext true
+        if (executeCall("$baseUrl?on_conflict=order_id", fullSnakeJson.toString())) return@withContext true
         if (executeCall("$baseUrl?on_conflict=orderId", camelCaseJson.toString())) return@withContext true
-        if (executeCall("$baseUrl?on_conflict=order_id", snakeCaseJson.toString())) return@withContext true
-        if (executeCall(baseUrl, camelCaseJson.toString())) return@withContext true
-        return@withContext executeCall(baseUrl, snakeCaseJson.toString())
+        if (executeCall(baseUrl, fullSnakeJson.toString(), addPrefer = false)) return@withContext true
+        if (executeCall(baseUrl, standardSnakeJson.toString(), addPrefer = false)) return@withContext true
+        if (executeCall(baseUrl, camelCaseJson.toString(), addPrefer = false)) return@withContext true
+        if (executeCall("$baseUrl?id=eq.${order.orderId}", fullSnakeJson.toString(), method = "PATCH", addPrefer = false)) return@withContext true
+        return@withContext executeCall("$baseUrl?order_id=eq.${order.orderId}", fullSnakeJson.toString(), method = "PATCH", addPrefer = false)
     }
 
     suspend fun syncProductToSupabase(product: ProductEntity): Boolean = withContext(Dispatchers.IO) {
         if (!SupabaseConfig.isConfigured()) return@withContext false
 
-        val camelCaseJson = JSONObject().apply {
-            put("productId", product.productId)
-            put("sellerId", product.sellerId)
-            put("sellerName", product.sellerName)
-            put("sellerPhone", product.sellerPhone)
-            put("title", product.title)
-            put("description", product.description)
-            put("price", product.price)
-            put("currency", product.currency)
-            put("category", product.category)
-            put("imageUrl", product.imageUrls.firstOrNull() ?: "")
-            put("location", product.location)
-            put("rating", product.rating)
-            put("reviewCount", product.reviewCount)
-            put("createdAt", product.createdAt)
-            put("isAvailable", product.isAvailable)
-            put("isFavorite", product.isFavorite)
-            put("isVerifiedSeller", product.isVerifiedSeller)
-            put("condition", product.condition)
-            put("stockCount", product.stockCount)
-        }
+        val updateDto = ProductUpdateDto.fromEntity(product)
+        val snakeDtoJson = updateDto.toSnakeCaseJsonObject()
+        val camelDtoJson = updateDto.toCamelCaseJsonObject()
 
-        val snakeCaseJson = JSONObject().apply {
-            put("product_id", product.productId)
+        val standardSnakeJson = JSONObject().apply {
+            put("id", product.productId)
             put("seller_id", product.sellerId)
-            put("seller_name", product.sellerName)
-            put("seller_phone", product.sellerPhone)
             put("title", product.title)
             put("description", product.description)
             put("price", product.price)
-            put("currency", product.currency)
             put("category", product.category)
             put("image_url", product.imageUrls.firstOrNull() ?: "")
             put("location", product.location)
-            put("rating", product.rating)
-            put("review_count", product.reviewCount)
-            put("created_at", product.createdAt)
-            put("is_available", product.isAvailable)
-            put("is_favorite", product.isFavorite)
-            put("is_verified_seller", product.isVerifiedSeller)
-            put("condition", product.condition)
-            put("stock_count", product.stockCount)
+        }
+
+        val minimalSnakeJson = JSONObject().apply {
+            put("id", product.productId)
+            put("title", product.title)
+            put("description", product.description)
+            put("price", product.price)
+            put("category", product.category)
+            put("image_url", product.imageUrls.firstOrNull() ?: "")
         }
 
         val baseUrl = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/products"
 
-        fun executeCall(urlStr: String, bodyStr: String): Boolean {
-            val request = Request.Builder()
+        fun executeCall(urlStr: String, bodyStr: String, preferMerge: Boolean = true, method: String = "POST"): Boolean {
+            val reqBuilder = Request.Builder()
                 .url(urlStr)
                 .addHeader("apikey", SupabaseConfig.key)
                 .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
                 .addHeader("Content-Type", "application/json")
-                .addHeader("Prefer", "resolution=merge-duplicates")
-                .post(bodyStr.toRequestBody(jsonMediaType))
-                .build()
+            if (preferMerge) {
+                reqBuilder.addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
+            }
+            val request = if (method == "PATCH") {
+                reqBuilder.patch(bodyStr.toRequestBody(jsonMediaType)).build()
+            } else {
+                reqBuilder.post(bodyStr.toRequestBody(jsonMediaType)).build()
+            }
 
             return try {
                 client.newCall(request).execute().use { response ->
-                    response.isSuccessful || response.code in 200..299
+                    val respCode = response.code
+                    val respBody = response.body?.string() ?: ""
+                    Log.d("SupabaseService", "syncProductToSupabase [$respCode]: $respBody")
+                    response.isSuccessful || respCode in 200..299
                 }
             } catch (e: Exception) {
                 Log.e("SupabaseService", "Error syncing product to Supabase: ${e.message}")
@@ -1087,10 +1102,21 @@ class SupabaseService {
             }
         }
 
-        if (executeCall("$baseUrl?on_conflict=productId", camelCaseJson.toString())) return@withContext true
-        if (executeCall("$baseUrl?on_conflict=product_id", snakeCaseJson.toString())) return@withContext true
-        if (executeCall(baseUrl, camelCaseJson.toString())) return@withContext true
-        return@withContext executeCall(baseUrl, snakeCaseJson.toString())
+        // 1. PATCH attempts with correct primary key query parameters
+        if (executeCall("$baseUrl?productId=eq.${product.productId}", camelDtoJson.toString(), preferMerge = false, method = "PATCH")) return@withContext true
+        if (executeCall("$baseUrl?id=eq.${product.productId}", snakeDtoJson.toString(), preferMerge = false, method = "PATCH")) return@withContext true
+        if (executeCall("$baseUrl?product_id=eq.${product.productId}", snakeDtoJson.toString(), preferMerge = false, method = "PATCH")) return@withContext true
+
+        // 2. Upsert (POST with on_conflict) attempts
+        if (executeCall("$baseUrl?on_conflict=productId", camelDtoJson.toString())) return@withContext true
+        if (executeCall("$baseUrl?on_conflict=id", snakeDtoJson.toString())) return@withContext true
+        if (executeCall("$baseUrl?on_conflict=product_id", snakeDtoJson.toString())) return@withContext true
+
+        // 3. Plain POST attempts
+        if (executeCall(baseUrl, camelDtoJson.toString())) return@withContext true
+        if (executeCall(baseUrl, snakeDtoJson.toString())) return@withContext true
+        if (executeCall(baseUrl, standardSnakeJson.toString())) return@withContext true
+        return@withContext executeCall(baseUrl, minimalSnakeJson.toString())
     }
 
     suspend fun fetchProductsFromSupabase(): List<ProductEntity> = withContext(Dispatchers.IO) {
@@ -1112,27 +1138,36 @@ class SupabaseService {
                 val list = mutableListOf<ProductEntity>()
                 for (i in 0 until jsonArray.length()) {
                     val obj = jsonArray.getJSONObject(i)
+                    val rawId = obj.optString("id", obj.optString("product_id", obj.optString("productId", "")))
+                    val pId = if (rawId.isNotBlank()) rawId else "prod_${System.currentTimeMillis()}_$i"
+                    val imgStr = obj.optString("image_url", obj.optString("imageUrl", obj.optString("image_urls", obj.optString("images", obj.optString("photo_url", "")))))
+                    val imgs = if (imgStr.isNotBlank()) imgStr.split(",").map { it.trim() }.filter { it.isNotBlank() } else emptyList()
+
+                    val titleStr = obj.optString("title", obj.optString("name", obj.optString("product_name", "Marketplace Item")))
+                    val descStr = obj.optString("description", obj.optString("desc", ""))
+                    val priceVal = obj.optDouble("price", obj.optDouble("amount", obj.optDouble("cost", 0.0)))
+
                     list.add(
                         ProductEntity(
-                            productId = obj.optString("productId", obj.optString("product_id", "")),
-                            sellerId = obj.optString("sellerId", obj.optString("seller_id", "")),
-                            sellerName = obj.optString("sellerName", obj.optString("seller_name", "")),
-                            sellerPhone = obj.optString("sellerPhone", obj.optString("seller_phone", "")),
-                            title = obj.optString("title", ""),
-                            description = obj.optString("description", ""),
-                            price = obj.optDouble("price", 0.0),
+                            productId = pId,
+                            sellerId = obj.optString("seller_id", obj.optString("sellerId", obj.optString("seller", "usr_seller_1"))),
+                            sellerName = obj.optString("seller_name", obj.optString("sellerName", obj.optString("seller", "Verified Seller"))),
+                            sellerPhone = obj.optString("seller_phone", obj.optString("sellerPhone", "+257 79 000 000")),
+                            title = titleStr,
+                            description = descStr,
+                            price = priceVal,
                             currency = obj.optString("currency", "BIF"),
-                            category = obj.optString("category", "General"),
-                            imageUrls = obj.optString("imageUrl", obj.optString("image_url", "")).split(",").filter { it.isNotBlank() },
-                            location = obj.optString("location", "Bujumbura"),
+                            category = obj.optString("category", obj.optString("type", "General")),
+                            imageUrls = imgs,
+                            location = obj.optString("location", obj.optString("city", "Bujumbura")),
                             rating = obj.optDouble("rating", 4.8).toFloat(),
-                            reviewCount = obj.optInt("reviewCount", obj.optInt("review_count", 0)),
-                            createdAt = obj.optLong("createdAt", obj.optLong("created_at", System.currentTimeMillis())),
-                            isAvailable = obj.optBoolean("isAvailable", obj.optBoolean("is_available", true)),
-                            isFavorite = obj.optBoolean("isFavorite", obj.optBoolean("is_favorite", false)),
-                            isVerifiedSeller = obj.optBoolean("isVerifiedSeller", obj.optBoolean("is_verified_seller", true)),
+                            reviewCount = obj.optInt("review_count", obj.optInt("reviewCount", 0)),
+                            createdAt = obj.optLong("created_at", obj.optLong("createdAt", System.currentTimeMillis())),
+                            isAvailable = obj.optBoolean("is_available", obj.optBoolean("isAvailable", obj.optBoolean("available", true))),
+                            isFavorite = obj.optBoolean("is_favorite", obj.optBoolean("isFavorite", false)),
+                            isVerifiedSeller = obj.optBoolean("is_verified_seller", obj.optBoolean("isVerifiedSeller", true)),
                             condition = obj.optString("condition", "Brand New"),
-                            stockCount = obj.optInt("stockCount", obj.optInt("stock_count", 1))
+                            stockCount = obj.optInt("stock_count", obj.optInt("stockCount", obj.optInt("stock", 1)))
                         )
                     )
                 }
@@ -1142,6 +1177,101 @@ class SupabaseService {
             Log.e("SupabaseService", "Error fetching products from Supabase: ${e.message}")
             emptyList()
         }
+    }
+
+    suspend fun updateOrderStatusToSupabase(orderId: String, status: String): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext false
+
+        val camelCaseJson = JSONObject().apply {
+            put("status", status)
+        }
+
+        val snakeCaseJson = JSONObject().apply {
+            put("status", status)
+        }
+
+        val baseUrl = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/orders"
+
+        fun executePatch(urlStr: String, bodyStr: String): Boolean {
+            val request = Request.Builder()
+                .url(urlStr)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+                .addHeader("Content-Type", "application/json")
+                .patch(bodyStr.toRequestBody(jsonMediaType))
+                .build()
+
+            return try {
+                client.newCall(request).execute().use { response ->
+                    val respCode = response.code
+                    Log.d("SupabaseService", "updateOrderStatusToSupabase [$respCode]")
+                    response.isSuccessful || respCode in 200..299
+                }
+            } catch (e: Exception) {
+                Log.e("SupabaseService", "Error updating order status in Supabase: ${e.message}")
+                false
+            }
+        }
+
+        if (executePatch("$baseUrl?orderId=eq.$orderId", camelCaseJson.toString())) return@withContext true
+        return@withContext executePatch("$baseUrl?order_id=eq.$orderId", snakeCaseJson.toString())
+    }
+
+    suspend fun fetchOrdersByBuyerFromSupabase(buyerId: String): List<OrderEntity> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext emptyList()
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/orders?buyerId=eq.$buyerId&select=*"
+        val urlSnake = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/orders?buyer_id=eq.$buyerId&select=*"
+
+        fun fetch(urlStr: String): List<OrderEntity> {
+            val request = Request.Builder()
+                .url(urlStr)
+                .addHeader("apikey", SupabaseConfig.key)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+                .get()
+                .build()
+
+            return try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use emptyList()
+                    val bodyStr = response.body?.string() ?: return@use emptyList()
+                    val jsonArray = org.json.JSONArray(bodyStr)
+                    val list = mutableListOf<OrderEntity>()
+                    for (i in 0 until jsonArray.length()) {
+                        val obj = jsonArray.getJSONObject(i)
+                        list.add(
+                            OrderEntity(
+                                orderId = obj.optString("orderId", obj.optString("order_id", "")),
+                                productId = obj.optString("productId", obj.optString("product_id", "")),
+                                productTitle = obj.optString("productTitle", obj.optString("product_title", "")),
+                                productPrice = obj.optDouble("productPrice", obj.optDouble("product_price", 0.0)),
+                                buyerId = obj.optString("buyerId", obj.optString("buyer_id", "")),
+                                buyerName = obj.optString("buyerName", obj.optString("buyer_name", "")),
+                                buyerPhone = obj.optString("buyerPhone", obj.optString("buyer_phone", "")),
+                                sellerId = obj.optString("sellerId", obj.optString("seller_id", "")),
+                                sellerName = obj.optString("sellerName", obj.optString("seller_name", "")),
+                                quantity = obj.optInt("quantity", 1),
+                                deliveryAddress = obj.optString("deliveryAddress", obj.optString("delivery_address", "")),
+                                paymentMethod = obj.optString("paymentMethod", obj.optString("payment_method", "COD")),
+                                notes = obj.optString("notes", ""),
+                                status = obj.optString("status", "PENDING"),
+                                createdAt = obj.optLong("createdAt", obj.optLong("created_at", System.currentTimeMillis())),
+                                rating = if (obj.has("rating")) obj.getInt("rating") else null,
+                                reviewComment = obj.optString("reviewComment", obj.optString("review_comment", null)),
+                                sellerResponse = obj.optString("sellerResponse", obj.optString("seller_response", null))
+                            )
+                        )
+                    }
+                    list
+                }
+            } catch (e: Exception) {
+                Log.e("SupabaseService", "Error fetching buyer orders from Supabase: ${e.message}")
+                emptyList()
+            }
+        }
+
+        val res = fetch(url)
+        if (res.isNotEmpty()) return@withContext res
+        return@withContext fetch(urlSnake)
     }
 
     suspend fun fetchOrdersFromSupabase(sellerId: String): List<OrderEntity> = withContext(Dispatchers.IO) {
@@ -1197,6 +1327,55 @@ class SupabaseService {
 
         val res = fetch(url)
         return@withContext if (res.isNotEmpty()) res else fetch(urlSnake)
+    }
+
+    suspend fun fetchAllOrdersFromSupabase(): List<OrderEntity> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured()) return@withContext emptyList()
+        val url = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/orders?select=*"
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.key)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.accessToken ?: SupabaseConfig.key}")
+            .get()
+            .build()
+
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
+                val bodyStr = response.body?.string() ?: return@use emptyList()
+                val jsonArray = org.json.JSONArray(bodyStr)
+                val list = mutableListOf<OrderEntity>()
+                for (i in 0 until jsonArray.length()) {
+                    val obj = jsonArray.getJSONObject(i)
+                    list.add(
+                        OrderEntity(
+                            orderId = obj.optString("orderId", obj.optString("order_id", obj.optString("id", ""))),
+                            productId = obj.optString("productId", obj.optString("product_id", "")),
+                            productTitle = obj.optString("productTitle", obj.optString("product_title", obj.optString("title", ""))),
+                            productPrice = obj.optDouble("productPrice", obj.optDouble("product_price", obj.optDouble("price", 0.0))),
+                            buyerId = obj.optString("buyerId", obj.optString("buyer_id", "")),
+                            buyerName = obj.optString("buyerName", obj.optString("buyer_name", "")),
+                            buyerPhone = obj.optString("buyerPhone", obj.optString("buyer_phone", "")),
+                            sellerId = obj.optString("sellerId", obj.optString("seller_id", "")),
+                            sellerName = obj.optString("sellerName", obj.optString("seller_name", "")),
+                            quantity = obj.optInt("quantity", 1),
+                            deliveryAddress = obj.optString("deliveryAddress", obj.optString("delivery_address", "")),
+                            paymentMethod = obj.optString("paymentMethod", obj.optString("payment_method", "Pay on Delivery (COD)")),
+                            notes = obj.optString("notes", ""),
+                            status = obj.optString("status", "PENDING"),
+                            createdAt = obj.optLong("createdAt", obj.optLong("created_at", System.currentTimeMillis())),
+                            rating = if (obj.isNull("rating")) null else obj.optInt("rating"),
+                            reviewComment = if (obj.isNull("reviewComment") && obj.isNull("review_comment")) null else obj.optString("reviewComment", obj.optString("review_comment", "")),
+                            sellerResponse = if (obj.isNull("sellerResponse") && obj.isNull("seller_response")) null else obj.optString("sellerResponse", obj.optString("seller_response", ""))
+                        )
+                    )
+                }
+                list
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     suspend fun addWishlistItemToSupabase(userId: String, productId: String): Boolean = withContext(Dispatchers.IO) {

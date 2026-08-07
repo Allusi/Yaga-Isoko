@@ -38,6 +38,7 @@ fun SellerDashboardScreen(
     allConversations: List<ConversationEntity>,
     onCreateListing: () -> Unit,
     onRespondToReview: (orderId: String, response: String) -> Unit,
+    onUpdateOrderStatus: (orderId: String, status: String) -> Unit,
     onRefresh: () -> Unit,
     onSelectConversation: (conversationId: String) -> Unit,
     onBack: () -> Unit,
@@ -155,7 +156,7 @@ fun SellerDashboardScreen(
             }
 
             // Tab Navigation
-            val tabTitles = listOf("My Listings", "Reviews (${myReviews.size})", "Customer Chats", "Shop Profile")
+            val tabTitles = listOf("Orders (${myOrders.size})", "My Listings", "Reviews (${myReviews.size})", "Customer Chats", "Shop Profile")
             ScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 edgePadding = 16.dp,
@@ -181,18 +182,104 @@ fun SellerDashboardScreen(
                     .padding(horizontal = 16.dp)
             ) {
                 when (selectedTab) {
-                    0 -> ListingsTab(myProducts)
-                    1 -> ReviewsTab(
+                    0 -> OrdersTab(
+                        orders = myOrders,
+                        onUpdateStatus = { id, status -> onUpdateOrderStatus(id, status) }
+                    )
+                    1 -> ListingsTab(myProducts)
+                    2 -> ReviewsTab(
                         reviews = myReviews,
                         responseDrafts = responseDrafts,
                         onRespondToReview = onRespondToReview
                     )
-                    2 -> ChatsTab(
+                    3 -> ChatsTab(
                         myProducts = myProducts,
                         allConversations = allConversations,
                         onSelectConversation = onSelectConversation
                     )
-                    3 -> ShopProfileTab(userProfile)
+                    4 -> ShopProfileTab(userProfile)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OrdersTab(
+    orders: List<OrderEntity>,
+    onUpdateStatus: (String, String) -> Unit
+) {
+    if (orders.isEmpty()) {
+        EmptyStateView(
+            icon = Icons.Default.ShoppingCart,
+            title = "No Orders Yet",
+            description = "When customers buy your items, you will see them here."
+        )
+    } else {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 32.dp)
+        ) {
+            items(orders) { order ->
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(order.productTitle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text("Customer: ${order.buyerName}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text("${(order.productPrice * order.quantity).toInt()} F", color = EmeraldPrimary, fontWeight = FontWeight.Bold)
+                        }
+                        
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Status: ", fontSize = 12.sp, color = Color.Gray)
+                        Text(order.status, fontWeight = FontWeight.Bold, color = EmeraldPrimary)
+                        
+                        Spacer(modifier = Modifier.height(12.dp))
+                        
+                        // Status Update Buttons
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (order.status == "PENDING") {
+                                Button(
+                                    onClick = { onUpdateStatus(order.orderId, "CONFIRMED") },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Confirm", fontSize = 12.sp)
+                                }
+                            }
+                            if (order.status == "CONFIRMED") {
+                                Button(
+                                    onClick = { onUpdateStatus(order.orderId, "SHIPPED") },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Ship Order", fontSize = 12.sp)
+                                }
+                            }
+                            if (order.status == "SHIPPED") {
+                                Button(
+                                    onClick = { onUpdateStatus(order.orderId, "DELIVERED") },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Mark Delivered", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -474,10 +561,8 @@ fun ChatsTab(
     onSelectConversation: (conversationId: String) -> Unit
 ) {
     // Filter chats related to seller orders/listings
-    val myProductIds = myProducts.map { it.productId }.toSet()
     val sellerChats = allConversations.filter { conv ->
-        conv.conversationId.startsWith("conv_order_") &&
-                myProductIds.contains(conv.conversationId.removePrefix("conv_order_"))
+        conv.conversationId.startsWith("conv_order_") || conv.conversationId.contains("_prod_") || conv.conversationId.startsWith("shop_inquiry_")
     }
 
     if (sellerChats.isEmpty()) {
@@ -487,11 +572,23 @@ fun ChatsTab(
             description = "Conversations regarding your marketplace listings will appear here."
         )
     } else {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 16.dp)
+        ) {
             items(sellerChats) { chat ->
+                val associatedProductId = if (chat.conversationId.startsWith("conv_order_")) {
+                    chat.conversationId.removePrefix("conv_order_").substringBefore("_")
+                } else if (chat.conversationId.startsWith("shop_inquiry_")) {
+                    chat.conversationId.removePrefix("shop_inquiry_").substringBefore("_")
+                } else null
+
+                val associatedProduct = myProducts.find { it.productId == associatedProductId }
+
                 Card(
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.clickable { onSelectConversation(chat.conversationId) }
                 ) {
                     Row(
@@ -518,7 +615,34 @@ fun ChatsTab(
                         Spacer(modifier = Modifier.width(12.dp))
 
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(chat.participantName, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(chat.participantName, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                if (associatedProduct != null) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        color = GoldAccent.copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "INQUIRY",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF92400E),
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (associatedProduct != null) {
+                                Text(
+                                    text = "Re: ${associatedProduct.title}",
+                                    fontSize = 12.sp,
+                                    color = EmeraldPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Text(
                                 text = chat.lastMessage,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -529,7 +653,7 @@ fun ChatsTab(
                         }
 
                         IconButton(onClick = { onSelectConversation(chat.conversationId) }) {
-                            Icon(Icons.Default.Send, contentDescription = "Open Chat", tint = EmeraldPrimary)
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Open Chat", tint = Color.Gray)
                         }
                     }
                 }

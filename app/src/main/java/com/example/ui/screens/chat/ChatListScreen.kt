@@ -376,14 +376,14 @@ fun ChatListScreen(
             }
 
             // 2. CHAT FILTERS ROW (Below Online Users)
-            Row(
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .testTag("chat_filters_scrollable")
             ) {
-                ChatFilter.values().forEach { filter ->
+                items(ChatFilter.values()) { filter ->
                     val isSelected = selectedFilter == filter
                     val count = when (filter) {
                         ChatFilter.ALL -> conversations.size

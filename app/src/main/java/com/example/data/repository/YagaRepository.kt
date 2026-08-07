@@ -984,131 +984,7 @@ class YagaRepository(private val db: AppDatabase) {
     }
 
     suspend fun seedDefaultProductsIfEmpty() = withContext(Dispatchers.IO) {
-        val current = db.productDao().getDirectAllProducts()
-        if (current.isEmpty()) {
-            val defaults = listOf(
-                ProductEntity(
-                    productId = "prod_seed_1",
-                    sellerId = "usr_aline",
-                    sellerName = "Aline Niyonzima",
-                    sellerPhone = "+257 79 123 456",
-                    title = "Highland Specialty Arabica Coffee (1kg)",
-                    description = "Freshly roasted single-origin Arabica coffee beans from Kayanza highlands. Rich aroma with chocolate notes and honey sweetness.",
-                    price = 28000.0,
-                    category = "Food & Grocery",
-                    location = "Bujumbura (Roastery)",
-                    rating = 4.9f,
-                    reviewCount = 28,
-                    isFavorite = true,
-                    isVerifiedSeller = true,
-                    condition = "Fresh Harvest",
-                    stockCount = 15
-                ),
-                ProductEntity(
-                    productId = "prod_seed_2",
-                    sellerId = "usr_fabrice",
-                    sellerName = "Fabrice Ndayishimiye",
-                    sellerPhone = "+257 71 987 654",
-                    title = "Samsung Galaxy S23 Ultra (256GB, Phantom Black)",
-                    description = "Original factory sealed box. 12GB RAM, 200MP camera, S-Pen included. 1-year warranty & free Bujumbura delivery.",
-                    price = 1850000.0,
-                    category = "Electronics",
-                    location = "Bujumbura (Rohero)",
-                    rating = 4.8f,
-                    reviewCount = 19,
-                    isFavorite = false,
-                    isVerifiedSeller = true,
-                    condition = "Brand New (Sealed)",
-                    stockCount = 3
-                ),
-                ProductEntity(
-                    productId = "prod_seed_3",
-                    sellerId = "usr_jeanmarie",
-                    sellerName = "Jean-Marie Bizimana",
-                    sellerPhone = "+257 75 444 333",
-                    title = "Handcrafted Agaseke Peace Basket",
-                    description = "Traditional Burundian basket woven from natural sisal fibers and sweetgrass. Vibrant pattern, perfect decor or gift item.",
-                    price = 45000.0,
-                    category = "Fashion & Crafts",
-                    location = "Gitega Artisans Market",
-                    rating = 5.0f,
-                    reviewCount = 42,
-                    isFavorite = true,
-                    isVerifiedSeller = true,
-                    condition = "Artisan Handmade",
-                    stockCount = 7
-                ),
-                ProductEntity(
-                    productId = "prod_seed_4",
-                    sellerId = "usr_solar",
-                    sellerName = "SolarBurundi Official",
-                    sellerPhone = "+257 79 888 777",
-                    title = "Off-Grid Solar Power & Inverter Kit (100W)",
-                    description = "100W Monocrystalline solar panel + 50Ah deep cycle battery + 4 bright LED bulbs + USB fast charging hub. Heavy duty build.",
-                    price = 340000.0,
-                    category = "Home & Electronics",
-                    location = "Bujumbura (Bwiza)",
-                    rating = 4.7f,
-                    reviewCount = 31,
-                    isFavorite = false,
-                    isVerifiedSeller = true,
-                    condition = "Brand New",
-                    stockCount = 10
-                ),
-                ProductEntity(
-                    productId = "prod_seed_5",
-                    sellerId = "usr_eric",
-                    sellerName = "Eric Manirakiza",
-                    sellerPhone = "+257 76 111 222",
-                    title = "TVS King Deluxe Auto Rickshaw (Tuk Tuk 2023)",
-                    description = "Low mileage 2023 model in pristine mechanical condition. Clean registration papers, economical 200cc engine, upgraded seats.",
-                    price = 7800000.0,
-                    category = "Vehicles",
-                    location = "Bujumbura (Nyakabiga)",
-                    rating = 4.9f,
-                    reviewCount = 8,
-                    isFavorite = false,
-                    isVerifiedSeller = true,
-                    condition = "Used - Like New",
-                    stockCount = 1
-                ),
-                ProductEntity(
-                    productId = "prod_seed_6",
-                    sellerId = "usr_creative",
-                    sellerName = "Yaga Creative Agency",
-                    sellerPhone = "+257 79 555 444",
-                    title = "Mobile App & UI/UX Brand Design Services",
-                    description = "Professional Android & Web UI design, custom logo design, marketing banners, and branding kit delivered in 48 hours.",
-                    price = 120000.0,
-                    category = "Services",
-                    location = "Bujumbura (Digital)",
-                    rating = 5.0f,
-                    reviewCount = 56,
-                    isFavorite = false,
-                    isVerifiedSeller = true,
-                    condition = "Professional Service",
-                    stockCount = 99
-                ),
-                ProductEntity(
-                    productId = "prod_seed_7",
-                    sellerId = "usr_aline",
-                    sellerName = "Aline Niyonzima",
-                    sellerPhone = "+257 79 123 456",
-                    title = "Pure Organic Forest Honey (1 Litre Jar)",
-                    description = "100% pure raw unprocessed forest honey harvested by wild bee keepers in Kibira National Reserve. Rich amber color & rich flavor.",
-                    price = 18000.0,
-                    category = "Food & Grocery",
-                    location = "Kayanza",
-                    rating = 4.9f,
-                    reviewCount = 64,
-                    isFavorite = false,
-                    isVerifiedSeller = true,
-                    condition = "Freshly Harvested",
-                    stockCount = 25
-                )
-            )
-            db.productDao().insertProducts(defaults)
-        }
+        // Mock products removed per user request to only show real Supabase products
     }
 
     suspend fun seedDefaultStoriesIfEmpty() = withContext(Dispatchers.IO) {
@@ -1339,6 +1215,39 @@ class YagaRepository(private val db: AppDatabase) {
     
     suspend fun updateOrderStatus(orderId: String, status: String) {
         db.orderDao().updateOrderStatus(orderId, status)
+        scope.launch {
+            supabaseService.updateOrderStatusToSupabase(orderId, status)
+        }
+    }
+
+    suspend fun syncAllLocalProductsToSupabase() {
+        try {
+            val localProducts = db.productDao().getDirectAllProducts()
+            for (prod in localProducts) {
+                supabaseService.syncProductToSupabase(prod)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("YagaRepository", "Error syncing local products: ${e.message}")
+        }
+    }
+
+    suspend fun syncAllLocalOrdersToSupabase() {
+        try {
+            val localOrders = db.orderDao().getAllOrdersDirect()
+            for (order in localOrders) {
+                supabaseService.syncOrderToSupabase(order)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("YagaRepository", "Error syncing local orders: ${e.message}")
+        }
+    }
+
+    suspend fun fetchBuyerOrdersAndSync(buyerId: String) {
+        syncAllLocalOrdersToSupabase()
+        val remoteOrders = supabaseService.fetchOrdersByBuyerFromSupabase(buyerId)
+        if (remoteOrders.isNotEmpty()) {
+            db.orderDao().insertOrders(remoteOrders)
+        }
     }
 
     // Story Actions
@@ -1542,7 +1451,11 @@ class YagaRepository(private val db: AppDatabase) {
 
     suspend fun fetchSellerOrdersAndSync(sellerId: String) {
         try {
-            val remoteOrders = supabaseService.fetchOrdersFromSupabase(sellerId)
+            syncAllLocalOrdersToSupabase()
+            var remoteOrders = supabaseService.fetchOrdersFromSupabase(sellerId)
+            if (remoteOrders.isEmpty()) {
+                remoteOrders = supabaseService.fetchAllOrdersFromSupabase()
+            }
             for (order in remoteOrders) {
                 val existingOrder = db.orderDao().getOrderById(order.orderId)
                 db.orderDao().insertOrder(order)
@@ -1569,6 +1482,9 @@ class YagaRepository(private val db: AppDatabase) {
 
     suspend fun fetchProductsAndSync() {
         try {
+            // First push local products to Supabase so other users can see them
+            syncAllLocalProductsToSupabase()
+
             val remoteProducts = supabaseService.fetchProductsFromSupabase()
             val user = db.userDao().getCurrentUserDirect()
             val favoritedProductIds = if (user != null) {

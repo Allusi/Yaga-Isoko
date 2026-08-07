@@ -304,6 +304,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val onboardingStep: StateFlow<Int> = _onboardingStep.asStateFlow()
 
     // Navigation & UI state
+    private val tabHistory = mutableListOf<Int>()
     private val _currentTab = MutableStateFlow(0) // 0: Yaga, 1: Isoko, 2: Updates, 3: Profile
     val currentTab: StateFlow<Int> = _currentTab.asStateFlow()
 
@@ -312,6 +313,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedProduct = MutableStateFlow<ProductEntity?>(null)
     val selectedProduct: StateFlow<ProductEntity?> = _selectedProduct.asStateFlow()
+
+    private val _cartItems = MutableStateFlow<List<Pair<ProductEntity, Int>>>(emptyList())
+    val cartItems: StateFlow<List<Pair<ProductEntity, Int>>> = _cartItems.asStateFlow()
 
     private val _selectedStory = MutableStateFlow<StoryEntity?>(null)
     val selectedStory: StateFlow<StoryEntity?> = _selectedStory.asStateFlow()
@@ -341,6 +345,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _showMyOrders = MutableStateFlow(false)
     val showMyOrders: StateFlow<Boolean> = _showMyOrders.asStateFlow()
+
+    private val _showOrderTrackingScreen = MutableStateFlow(false)
+    val showOrderTrackingScreen: StateFlow<Boolean> = _showOrderTrackingScreen.asStateFlow()
+
+    private val _activeOrder = MutableStateFlow<OrderEntity?>(null)
+    val activeOrder: StateFlow<OrderEntity?> = _activeOrder.asStateFlow()
 
     private val _showEditProfileDialog = MutableStateFlow(false)
     val showEditProfileDialog: StateFlow<Boolean> = _showEditProfileDialog.asStateFlow()
@@ -404,6 +414,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _onboardingStep.value = 2 // Continue onboarding for authenticated user
             } else {
                 _onboardingStep.value = 0 // Force Welcome & Email Authentication screen
+            }
+
+            // Immediately fetch products from Supabase
+            try {
+                repository.fetchProductsAndSync()
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "Error initial product fetch: ${e.message}")
             }
 
             // Start a global background polling loop for friend requests and online presence status
@@ -636,7 +653,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Tab Navigation
     fun selectTab(tabIndex: Int) {
-        _currentTab.value = tabIndex
+        if (_currentTab.value != tabIndex) {
+            tabHistory.add(_currentTab.value)
+            _currentTab.value = tabIndex
+        }
         _activeConversationId.value = null
         _selectedProduct.value = null
         repository.stopRealtimeSync()
@@ -649,6 +669,85 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun hasTabHistory(): Boolean = tabHistory.isNotEmpty()
+
+    fun handleBackNavigation(): Boolean {
+        if (activeCall.value != null) {
+            endActiveCall()
+            return true
+        }
+        if (selectedStory.value != null) {
+            closeStory()
+            return true
+        }
+        if (showCreateProductDialog.value) {
+            toggleCreateProductDialog(false)
+            return true
+        }
+        if (showCreateStoryDialog.value) {
+            toggleCreateStoryDialog(false)
+            return true
+        }
+        if (showCreateGroupDialog.value) {
+            toggleCreateGroupDialog(false)
+            return true
+        }
+        if (showFriendRequestsDialog.value) {
+            toggleFriendRequestsDialog(false)
+            return true
+        }
+        if (showAddFriendDialog.value) {
+            toggleAddFriendDialog(false)
+            return true
+        }
+        if (showEditProfileDialog.value) {
+            resetProfileSyncStatus()
+            toggleEditProfileDialog(false)
+            return true
+        }
+        if (showOrderTrackingScreen.value) {
+            toggleOrderTracking(false)
+            return true
+        }
+        if (activeConversationId.value != null) {
+            closeConversation()
+            return true
+        }
+        if (selectedProduct.value != null) {
+            closeProductDetail()
+            return true
+        }
+        if (showSettingsScreen.value) {
+            toggleSettingsScreen(false)
+            return true
+        }
+        if (showSellerDashboard.value) {
+            toggleSellerDashboard(false)
+            return true
+        }
+        if (showMyOrders.value) {
+            toggleMyOrders(false)
+            return true
+        }
+        if (showYagaFriendsPage.value) {
+            toggleYagaFriendsPage(false)
+            return true
+        }
+        if (showCallLogsPage.value) {
+            toggleCallLogsPage(false)
+            return true
+        }
+        if (tabHistory.isNotEmpty()) {
+            val prevTab = tabHistory.removeAt(tabHistory.lastIndex)
+            _currentTab.value = prevTab
+            return true
+        } else if (_currentTab.value != 0) {
+            _currentTab.value = 0
+            return true
+        }
+        return false
     }
 
     // Chat actions
@@ -786,6 +885,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedProduct.value = null
     }
 
+    fun addToCart(product: ProductEntity, quantity: Int = 1) {
+        val current = _cartItems.value.toMutableList()
+        val index = current.indexOfFirst { it.first.productId == product.productId }
+        if (index >= 0) {
+            val existing = current[index]
+            current[index] = existing.copy(second = existing.second + quantity)
+        } else {
+            current.add(product to quantity)
+        }
+        _cartItems.value = current
+    }
+
+    fun removeFromCart(productId: String) {
+        _cartItems.value = _cartItems.value.filter { it.first.productId != productId }
+    }
+
+    fun clearCart() {
+        _cartItems.value = emptyList()
+    }
+
     fun toggleCreateProductDialog(show: Boolean) {
         _showCreateProductDialog.value = show
     }
@@ -815,6 +934,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshProducts() {
+        viewModelScope.launch {
+            repository.fetchProductsAndSync()
+        }
+    }
+
+    fun refreshBuyerOrders() {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.fetchBuyerOrdersAndSync(user.userId)
+        }
+    }
+
+    fun updateOrderStatus(orderId: String, status: String) {
+        viewModelScope.launch {
+            repository.updateOrderStatus(orderId, status)
+            refreshSellerDashboard()
+        }
+    }
+
     fun respondToOrderReview(orderId: String, response: String) {
         viewModelScope.launch {
             repository.respondToOrderReview(orderId, response)
@@ -833,10 +972,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             repository.placeOrder(product, quantity, deliveryAddress, paymentMethod, notes)
-            _selectedProduct.value = null
-            _currentTab.value = 0 // navigate to chat to view inquiry
-            val bId = currentUser.value?.userId ?: "usr_self_101"
-            _activeConversationId.value = "conv_order_" + product.productId + "_" + bId
         }
     }
 
@@ -890,6 +1025,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleMyOrders(show: Boolean) {
         _showMyOrders.value = show
+    }
+
+    fun toggleOrderTracking(show: Boolean, order: OrderEntity? = null) {
+        _activeOrder.value = order
+        _showOrderTrackingScreen.value = show
     }
 
     fun toggleEditProfileDialog(show: Boolean) {

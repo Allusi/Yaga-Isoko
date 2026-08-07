@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -29,6 +30,7 @@ import com.example.ui.screens.chat.AddFriendDialog
 import com.example.ui.screens.chat.FriendRequestsDialog
 import com.example.ui.screens.chat.CallLogsScreen
 import com.example.ui.screens.chat.ActiveCallScreen
+import com.example.ui.screens.chat.OrderHandlingScreen
 import com.example.ui.screens.marketplace.CreateListingDialog
 import com.example.ui.screens.marketplace.MarketplaceScreen
 import com.example.ui.screens.marketplace.ProductDetailScreen
@@ -62,6 +64,7 @@ fun YagaApp(
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val selectedProduct by viewModel.selectedProduct.collectAsStateWithLifecycle()
+    val cartItems by viewModel.cartItems.collectAsStateWithLifecycle()
     val selectedStory by viewModel.selectedStory.collectAsStateWithLifecycle()
 
     val showCreateProduct by viewModel.showCreateProductDialog.collectAsStateWithLifecycle()
@@ -106,6 +109,42 @@ fun YagaApp(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
         ) {
+            val showOrderTrackingScreen by viewModel.showOrderTrackingScreen.collectAsStateWithLifecycle()
+            val isMainAppBackEnabled = onboardingStep >= 6 && (
+                activeCall != null ||
+                selectedStory != null ||
+                showCreateProduct ||
+                showCreateStory ||
+                showCreateGroup ||
+                showFriendRequests ||
+                showAddFriend ||
+                showEditProfileDialog ||
+                showOrderTrackingScreen ||
+                activeConversationId != null ||
+                selectedProduct != null ||
+                showSettingsScreen ||
+                showSellerDashboard ||
+                showMyOrders ||
+                showYagaFriends ||
+                showCallLogs ||
+                currentTab != 0 ||
+                viewModel.hasTabHistory()
+            )
+            val isBackHandlerEnabled = if (onboardingStep < 6) onboardingStep > 0 else isMainAppBackEnabled
+
+            BackHandler(enabled = isBackHandlerEnabled) {
+                if (onboardingStep < 6) {
+                    if (onboardingStep > 0) {
+                        if (onboardingStep == 3) {
+                            viewModel.resetProfileSetupError()
+                        }
+                        viewModel.setOnboardingStep(onboardingStep - 1)
+                    }
+                } else {
+                    viewModel.handleBackNavigation()
+                }
+            }
+
             if (onboardingStep < 6) {
         // Render Onboarding Steps
         Crossfade(targetState = onboardingStep, label = "OnboardingCrossfade") { step ->
@@ -253,7 +292,13 @@ fun YagaApp(
                             onProductSelect = { p -> viewModel.openProductDetail(p) },
                             onCreateListing = { viewModel.toggleCreateProductDialog(true) },
                             onToggleFavorite = { p -> viewModel.toggleProductFavorite(p) },
-                            onInquireProduct = { p -> viewModel.startProductInquiry(p) }
+                            onInquireProduct = { p -> viewModel.startProductInquiry(p) },
+                            onPlaceOrder = { prod, qty, addr, pay, notes -> viewModel.placeOrder(prod, qty, addr, pay, notes) },
+                            onOpenMyOrders = { viewModel.toggleMyOrders(true) },
+                            cartItems = cartItems,
+                            onAddToCart = { prod, qty -> viewModel.addToCart(prod, qty) },
+                            onRemoveFromCart = { prodId -> viewModel.removeFromCart(prodId) },
+                            onClearCart = { viewModel.clearCart() }
                         )
 
                         2 -> UpdatesScreen(
@@ -344,6 +389,7 @@ fun YagaApp(
                     allConversations = conversations,
                     onCreateListing = { viewModel.toggleCreateProductDialog(true) },
                     onRespondToReview = { orderId, response -> viewModel.respondToOrderReview(orderId, response) },
+                    onUpdateOrderStatus = { orderId, status -> viewModel.updateOrderStatus(orderId, status) },
                     onRefresh = { viewModel.refreshSellerDashboard() },
                     onSelectConversation = { convId ->
                         viewModel.openConversation(convId)
@@ -358,6 +404,10 @@ fun YagaApp(
                     orders = orders,
                     userId = currentUser?.userId,
                     onSubmitReview = { order, rating, comment -> viewModel.submitOrderReview(order, rating, comment) },
+                    onTrackOrder = { order -> 
+                        viewModel.refreshBuyerOrders()
+                        viewModel.toggleOrderTracking(true, order)
+                    },
                     onBack = { viewModel.toggleMyOrders(false) }
                 )
             }
@@ -375,23 +425,39 @@ fun YagaApp(
                     conversation = activeConv,
                     messages = activeMessages,
                     products = products,
+                    orders = orders,
                     currentUser = currentUser,
                     onSendMessage = { text, mediaUrl, mediaType -> viewModel.sendMessage(convId, text, mediaUrl, mediaType) },
                     onToggleReaction = { msgId, emoji -> viewModel.toggleMessageReaction(msgId, emoji) },
                     onStartCall = { name, phone, isVideo -> viewModel.startCall(name, phone, isVideo) },
                     onUpdateGroupMembers = { id, members, admins, count -> viewModel.updateGroupMembers(id, members, admins, count) },
                     onUpdateGroupDetails = { id, title, desc -> viewModel.updateGroupDetails(id, title, desc) },
+                    onOrderClick = { order -> viewModel.toggleOrderTracking(true, order) },
                     onTypingStatusChanged = { isTyping -> viewModel.sendTypingStatus(convId, isTyping) },
                     onBack = { viewModel.closeConversation() }
                 )
             }
 
+            val activeOrder by viewModel.activeOrder.collectAsStateWithLifecycle()
+
+            if (showOrderTrackingScreen) {
+                activeOrder?.let { order ->
+                    OrderHandlingScreen(
+                        order = orders.find { it.orderId == order.orderId } ?: order,
+                        onBack = { viewModel.toggleOrderTracking(false) }
+                    )
+                }
+            }
+
             selectedProduct?.let { product ->
                 ProductDetailScreen(
                     product = product,
+                    onAddToCart = { qty -> viewModel.addToCart(product, qty) },
                     onPlaceOrder = { qty, address, payment, notes ->
                         viewModel.placeOrder(product, qty, address, payment, notes)
                     },
+                    onChatSeller = { viewModel.startProductInquiry(product) },
+                    onOpenMyOrders = { viewModel.toggleMyOrders(true) },
                     onToggleFavorite = { viewModel.toggleProductFavorite(product) },
                     onBack = { viewModel.closeProductDetail() }
                 )
