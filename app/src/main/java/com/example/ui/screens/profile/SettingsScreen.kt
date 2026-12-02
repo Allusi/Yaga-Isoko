@@ -1,6 +1,15 @@
 package com.example.ui.screens.profile
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,14 +28,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.data.local.entity.UserEntity
 import com.example.ui.theme.*
+import com.example.util.NetworkAndCacheHelper
+import com.example.util.NotificationHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,10 +72,95 @@ fun SettingsScreen(
     onBackupNow: () -> Unit = {},
     onRestoreNow: () -> Unit = {},
     onDismissBackupStatus: () -> Unit = {},
+    autoBackupWifiOnly: Boolean = true,
+    onToggleAutoBackupWifiOnly: (Boolean) -> Unit = {},
+    cacheSizeBytes: Long = 0L,
+    onClearCache: () -> Unit = {},
+    onSendPasswordReset: ((Boolean, String) -> Unit) -> Unit = { cb -> cb(false, "Password reset unavailable.") },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler { onBack() }
+
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val strings = LocalAppStrings.current
+    val isOnWifi = remember(context) { NetworkAndCacheHelper.isOnWifiOrUnmetered(context) }
+
+    // System Permission States
+    var hasNotifPerm by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        )
+    }
+
+    var hasContactsPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    var hasCameraPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    var hasAudioPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    // Permission launchers
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        hasNotifPerm = isGranted
+        if (isGranted) {
+            Toast.makeText(context, "Notification permission granted!", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Notification permission denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        hasContactsPerm = isGranted
+        if (isGranted) {
+            Toast.makeText(context, "Contacts permission granted!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        hasCameraPerm = isGranted
+        if (isGranted) {
+            Toast.makeText(context, "Camera permission granted!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        hasAudioPerm = isGranted
+        if (isGranted) {
+            Toast.makeText(context, "Microphone permission granted!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val openSystemSettings = {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+        context.startActivity(intent)
+    }
 
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -69,7 +168,6 @@ fun SettingsScreen(
     var showRestoreConfirmDialog by remember { mutableStateOf(false) }
     var showLegalModal by remember { mutableStateOf<String?>(null) } // "TERMS" or "PRIVACY" or null
     var showSecurityModal by remember { mutableStateOf(false) }
-    var autoBackupWifiOnly by remember { mutableStateOf(true) }
 
     // Dropdown expanded states
     var themeExpanded by remember { mutableStateOf(false) }
@@ -87,7 +185,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings & Preferences", fontWeight = FontWeight.Bold) },
+                title = { Text(strings.settingsTitle, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -108,6 +206,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
@@ -182,7 +281,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             // SECTION 1: ACCOUNT & PRIVACY
-            SettingsSectionHeader(title = "ACCOUNT & PRIVACY", icon = Icons.Default.Shield)
+            SettingsSectionHeader(title = strings.sectionAccountPrivacy, icon = Icons.Default.Shield)
 
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -233,7 +332,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             // SECTION: CHAT BACKUP & CLOUD RESTORE
-            SettingsSectionHeader(title = "CHAT BACKUP & CLOUD RESTORE", icon = Icons.Default.CloudSync)
+            SettingsSectionHeader(title = strings.sectionChatBackup, icon = Icons.Default.CloudSync)
 
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -279,7 +378,7 @@ fun SettingsScreen(
                             Text(
                                 text = lastBackupText,
                                 fontSize = 12.sp,
-                                color = TextSecondaryLight
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
@@ -324,7 +423,7 @@ fun SettingsScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(onClick = onDismissBackupStatus, modifier = Modifier.size(24.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondaryLight, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -344,7 +443,7 @@ fun SettingsScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("backup_now_button")
                         ) {
                             if (isBackingUp) {
@@ -358,7 +457,7 @@ fun SettingsScreen(
                             } else {
                                 Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Backup Now", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(strings.backupNow, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -370,7 +469,7 @@ fun SettingsScreen(
                             border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldPrimary),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("restore_chats_button")
                         ) {
                             if (isRestoring) {
@@ -384,18 +483,23 @@ fun SettingsScreen(
                             } else {
                                 Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Restore History", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(strings.restoreHistory, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
+                    val wifiStatusLabel = if (isOnWifi) "On Wi-Fi (Ready)" else "Waiting for Wi-Fi"
                     SettingsSwitchRow(
-                        title = "Auto-Backup on Wi-Fi",
-                        subtitle = "Automatically upload daily snapshots over Wi-Fi",
+                        title = strings.autoBackupWifiOnly,
+                        subtitle = if (autoBackupWifiOnly) {
+                            "Daily snapshots over Wi-Fi • $wifiStatusLabel"
+                        } else {
+                            "Auto daily Wi-Fi backup paused"
+                        },
                         checked = autoBackupWifiOnly,
-                        onCheckedChange = { autoBackupWifiOnly = it },
+                        onCheckedChange = onToggleAutoBackupWifiOnly,
                         testTag = "auto_backup_switch"
                     )
                 }
@@ -403,10 +507,8 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            Spacer(modifier = Modifier.height(20.dp))
-
             // SECTION 2: NOTIFICATIONS
-            SettingsSectionHeader(title = "NOTIFICATIONS & ALERTS", icon = Icons.Default.Notifications)
+            SettingsSectionHeader(title = strings.sectionNotifications, icon = Icons.Default.Notifications)
 
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -415,10 +517,15 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     SettingsSwitchRow(
-                        title = "Push Notifications",
+                        title = strings.pushNotifications,
                         subtitle = "Receive notifications when app is in background",
                         checked = notificationsEnabled,
-                        onCheckedChange = onToggleNotifications,
+                        onCheckedChange = { enabled ->
+                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            onToggleNotifications(enabled)
+                        },
                         testTag = "settings_notifications_switch"
                     )
 
@@ -427,20 +534,49 @@ fun SettingsScreen(
                             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
                             SettingsSwitchRow(
-                                title = "Chat Message Alerts",
+                                title = strings.chatMessageAlerts,
                                 subtitle = "Sound & vibration for incoming Yaga chats",
                                 checked = chatAlerts,
-                                onCheckedChange = onToggleChatAlerts
+                                onCheckedChange = onToggleChatAlerts,
+                                testTag = "settings_chat_alerts_switch"
                             )
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
                             SettingsSwitchRow(
-                                title = "Isoko Marketplace Alerts",
+                                title = strings.isokoMarketAlerts,
                                 subtitle = "Notifications for product inquiries and sales",
                                 checked = marketAlerts,
-                                onCheckedChange = onToggleMarketAlerts
+                                onCheckedChange = onToggleMarketAlerts,
+                                testTag = "settings_market_alerts_switch"
                             )
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                            Button(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        val sent = NotificationHelper.sendTestNotification(context)
+                                        if (sent) {
+                                            Toast.makeText(context, "Test notification sent! Check status bar", Toast.LENGTH_LONG).show()
+                                        } else {
+                                            Toast.makeText(context, "Notification permission missing or alerts disabled", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("send_test_notification_btn")
+                            ) {
+                                Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(strings.sendTestNotification, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
                         }
                     }
                 }
@@ -448,8 +584,105 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            // SECTION 3: SYSTEM PERMISSIONS MANAGER
+            SettingsSectionHeader(title = strings.sectionPermissions, icon = Icons.Default.Security)
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Manage system access required for chat notifications, contact discovery, camera photos, and voice calls.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+
+                    // 1. Push Notifications
+                    SystemPermissionRow(
+                        title = "Push Notifications",
+                        subtitle = "Incoming chats, orders & friend alerts",
+                        icon = Icons.Default.Notifications,
+                        isGranted = hasNotifPerm,
+                        onRequestPermission = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                openSystemSettings()
+                            }
+                        },
+                        onOpenSettings = openSystemSettings
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                    // 2. Contacts Access
+                    SystemPermissionRow(
+                        title = "Phone Contacts Sync",
+                        subtitle = "Find friends & sellers in address book",
+                        icon = Icons.Default.Contacts,
+                        isGranted = hasContactsPerm,
+                        onRequestPermission = {
+                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        },
+                        onOpenSettings = openSystemSettings
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                    // 3. Camera & Photos (Play-compliant: Photo Picker needs zero storage permission)
+                    SystemPermissionRow(
+                        title = "Camera & Photos",
+                        subtitle = "Take photos; gallery uses zero-permission Photo Picker",
+                        icon = Icons.Default.CameraAlt,
+                        isGranted = hasCameraPerm,
+                        onRequestPermission = {
+                            if (!hasCameraPerm) {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            } else {
+                                openSystemSettings()
+                            }
+                        },
+                        onOpenSettings = openSystemSettings
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                    // 4. Microphone
+                    SystemPermissionRow(
+                        title = "Microphone & Voice Calls",
+                        subtitle = "Voice notes & encrypted audio calling",
+                        icon = Icons.Default.Mic,
+                        isGranted = hasAudioPerm,
+                        onRequestPermission = {
+                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        onOpenSettings = openSystemSettings
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = openSystemSettings,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_system_settings_btn")
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Open Android App Info Settings", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
             // SECTION 3: APP PREFERENCES & REGIONAL
-            SettingsSectionHeader(title = "PREFERENCES & LOCALIZATION", icon = Icons.Default.Tune)
+            SettingsSectionHeader(title = strings.sectionPreferences, icon = Icons.Default.Tune)
 
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -470,8 +703,8 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("App Theme Mode", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Switch between Light and Dark mode", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text(strings.appThemeMode, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Switch between Light and Dark mode", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         Box {
@@ -524,8 +757,8 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Default Currency", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Used for Isoko price displays", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text(strings.defaultCurrency, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Used for Isoko price displays", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         Box {
@@ -563,8 +796,8 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("App Language", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Interface display language", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text(strings.appLanguage, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Interface display language", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         Box {
@@ -602,8 +835,8 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Burundi Region", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Filter local listings & sellers", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text(strings.burundiRegion, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Filter local listings & default delivery", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         Box {
@@ -637,7 +870,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             // SECTION 4: DATA, STORAGE & CLOUD
-            SettingsSectionHeader(title = "DATA & SUPABASE CLOUD", icon = Icons.Default.CloudSync)
+            SettingsSectionHeader(title = strings.sectionDataCloud, icon = Icons.Default.CloudSync)
 
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -646,6 +879,11 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     // Supabase status row
+                    val isCloudReachable by com.example.data.SupabaseConfig.isCloudReachable.collectAsState()
+                    val statusBgColor = if (isCloudReachable) EmeraldContainer else Color(0xFFFEF3C7)
+                    val statusTextColor = if (isCloudReachable) EmeraldDark else Color(0xFFB45309)
+                    val statusLabel = if (isCloudReachable) "CONNECTED" else "OFFLINE"
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -653,11 +891,15 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Supabase Cloud Sync", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("gfudajafubzrljnwbtik.supabase.co", fontSize = 11.sp, color = TextSecondaryLight)
+                            Text(
+                                com.example.data.SupabaseConfig.url.removePrefix("https://").removePrefix("http://"),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         Surface(
-                            color = LightGreenContainer,
+                            color = statusBgColor,
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Row(
@@ -668,10 +910,10 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(LightGreenPrimary)
+                                        .background(statusTextColor)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("CONNECTED", color = LightGreenPrimary, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(statusLabel, color = statusTextColor, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
@@ -685,15 +927,16 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Media Auto-Download", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Download photos & story media", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text(strings.mediaAutoDownload, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Download chat photos & videos automatically", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         Box {
                             FilterChip(
                                 selected = true,
                                 onClick = { mediaExpanded = true },
-                                label = { Text(mediaAutoDownload, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                label = { Text(mediaAutoDownload, fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                                modifier = Modifier.testTag("settings_media_download_chip")
                             )
 
                             DropdownMenu(
@@ -716,8 +959,8 @@ fun SettingsScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
                     SettingsClickableRow(
-                        title = "Clear App Cache",
-                        subtitle = "Free up temporary storage space",
+                        title = strings.clearAppCache,
+                        subtitle = "Temporary files: ${NetworkAndCacheHelper.formatBytes(cacheSizeBytes)}",
                         icon = Icons.Default.CleaningServices,
                         onClick = { showClearCacheDialog = true },
                         testTag = "settings_clear_cache_row"
@@ -728,7 +971,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             // SECTION 5: ABOUT & LEGAL
-            SettingsSectionHeader(title = "ABOUT & LEGAL", icon = Icons.Default.Info)
+            SettingsSectionHeader(title = strings.sectionAboutLegal, icon = Icons.Default.Info)
 
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -737,7 +980,7 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     SettingsClickableRow(
-                        title = "Terms of Service",
+                        title = strings.termsOfService,
                         subtitle = "Read Yaga Isoko terms & conditions",
                         icon = Icons.Default.Description,
                         onClick = { showLegalModal = "TERMS" }
@@ -746,7 +989,7 @@ fun SettingsScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
                     SettingsClickableRow(
-                        title = "Privacy Policy",
+                        title = strings.privacyPolicy,
                         subtitle = "How your data is protected in Burundi & Cloud",
                         icon = Icons.Default.PrivacyTip,
                         onClick = { showLegalModal = "PRIVACY" }
@@ -761,7 +1004,7 @@ fun SettingsScreen(
                     ) {
                         Column {
                             Text("Yaga Isoko App Version", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("v2.4.0 (Build 2026.08)", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text("v2.4.0 (Build 2026.08)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("Burundi Edition", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
@@ -774,8 +1017,8 @@ fun SettingsScreen(
             Button(
                 onClick = { showLogoutDialog = true },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFFEF2F2),
-                    contentColor = Color(0xFFDC2626)
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -785,7 +1028,7 @@ fun SettingsScreen(
             ) {
                 Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Log Out / Reset Onboarding", fontWeight = FontWeight.Bold)
+                Text(strings.logoutResetLabel, fontWeight = FontWeight.Bold)
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -793,9 +1036,9 @@ fun SettingsScreen(
             OutlinedButton(
                 onClick = { showDeleteAccountDialog = true },
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = Color(0xFFDC2626)
+                    contentColor = MaterialTheme.colorScheme.error
                 ),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDC2626)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -804,7 +1047,7 @@ fun SettingsScreen(
             ) {
                 Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Delete Account Permanently", fontWeight = FontWeight.Bold)
+                Text(strings.deleteAccountForever, fontWeight = FontWeight.Bold)
             }
 
             Spacer(modifier = Modifier.height(30.dp))
@@ -845,16 +1088,22 @@ fun SettingsScreen(
     if (showClearCacheDialog) {
         AlertDialog(
             onDismissRequest = { showClearCacheDialog = false },
-            icon = { Icon(Icons.Default.CleaningServices, contentDescription = null, tint = LightGreenPrimary) },
+            icon = { Icon(Icons.Default.CleaningServices, contentDescription = null, tint = EmeraldPrimary) },
             title = { Text("Clear App Cache?") },
-            text = { Text("This will clear cached thumbnail images and offline temp files. Your messages and profile data will remain safe.") },
+            text = {
+                Text(
+                    "This will clear ${NetworkAndCacheHelper.formatBytes(cacheSizeBytes)} of cached thumbnail images and offline temp files. Your messages and profile data remain safe."
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
                         showClearCacheDialog = false
-                        Toast.makeText(context, "App Cache cleared successfully!", Toast.LENGTH_SHORT).show()
+                        onClearCache()
+                        Toast.makeText(context, "App Cache cleared (${NetworkAndCacheHelper.formatBytes(cacheSizeBytes)} freed)!", Toast.LENGTH_SHORT).show()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = LightGreenPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier.testTag("settings_clear_cache_confirm_btn")
                 ) {
                     Text("Clear Now")
                 }
@@ -870,7 +1119,7 @@ fun SettingsScreen(
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFDC2626)) },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("Log Out of Yaga?") },
             text = { Text("Are you sure you want to log out? You can log back in with your email or phone number anytime.") },
             confirmButton = {
@@ -879,9 +1128,13 @@ fun SettingsScreen(
                         showLogoutDialog = false
                         onResetOnboarding()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("settings_logout_confirm_btn")
                 ) {
-                    Text("Log Out", color = Color.White)
+                    Text("Log Out")
                 }
             },
             dismissButton = {
@@ -895,7 +1148,7 @@ fun SettingsScreen(
     if (showDeleteAccountDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteAccountDialog = false },
-            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = Color(0xFFDC2626)) },
+            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("Delete Account Permanently?") },
             text = { Text("This action will permanently delete your user profile and data from Supabase and clear all local device data. This cannot be undone.") },
             confirmButton = {
@@ -904,9 +1157,12 @@ fun SettingsScreen(
                         showDeleteAccountDialog = false
                         onDeleteAccount()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
                 ) {
-                    Text("Delete Forever", color = Color.White)
+                    Text("Delete Forever")
                 }
             },
             dismissButton = {
@@ -918,22 +1174,120 @@ fun SettingsScreen(
     }
 
     if (showSecurityModal) {
+        val isCloudReachable by com.example.data.SupabaseConfig.isCloudReachable.collectAsState()
+        val hasSessionToken = !com.example.data.SupabaseConfig.accessToken.isNullOrBlank()
+        var isResettingPassword by remember { mutableStateOf(false) }
+        var resetResultMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
         AlertDialog(
             onDismissRequest = { showSecurityModal = false },
             icon = { Icon(Icons.Default.Shield, contentDescription = null, tint = GoldAccent) },
-            title = { Text("Account Security") },
+            title = { Text("Account Security", fontWeight = FontWeight.Bold) },
             text = {
-                Column {
-                    Text("• Authentication: Email & OTP active", fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("• Cloud Backend: Supabase Auth Enabled", fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("• Active Sessions: 1 Device (Current Android device)", fontSize = 13.sp)
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Account: ${user?.name ?: "Yaga User"}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Email: ${user?.email?.ifBlank { "Not set" } ?: "Not set"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Phone: ${user?.phone?.ifBlank { "Not set" } ?: "Not set"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                    val uid = user?.userId ?: ""
+                    if (uid.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "ID: ${uid.take(18)}${if (uid.length > 18) "…" else ""}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(uid))
+                                    Toast.makeText(context, "User ID copied", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("security_copy_uid_btn")
+                            ) {
+                                Text("Copy ID", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Text(
+                        text = "• Session Token: ${if (hasSessionToken) "Active & Authenticated" else "Local Session"}",
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "• Cloud Status: ${if (isCloudReachable) "Supabase Connected" else "Offline Mode"}",
+                        fontSize = 12.sp
+                    )
+
+                    resetResultMessage?.let { (success, msg) ->
+                        Surface(
+                            color = if (success) EmeraldContainer else MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("security_reset_result_banner")
+                        ) {
+                            Text(
+                                text = msg,
+                                fontSize = 12.sp,
+                                color = if (success) EmeraldDark else MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            isResettingPassword = true
+                            onSendPasswordReset { ok, msg ->
+                                isResettingPassword = false
+                                resetResultMessage = ok to msg
+                            }
+                        },
+                        enabled = !isResettingPassword,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("security_reset_password_btn")
+                    ) {
+                        if (isResettingPassword) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text("Send Password Reset Email", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showSecurityModal = false
+                            showLogoutDialog = true
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("security_logout_btn")
+                    ) {
+                        Text("Log Out", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             },
             confirmButton = {
                 Button(onClick = { showSecurityModal = false }) {
-                    Text("OK")
+                    Text("Done")
                 }
             }
         )
@@ -972,13 +1326,13 @@ fun SettingsSectionHeader(title: String, icon: ImageVector) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(bottom = 8.dp, start = 4.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = LightGreenPrimary, modifier = Modifier.size(16.dp))
+        Icon(icon, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = title,
             fontSize = 11.sp,
             fontWeight = FontWeight.ExtraBold,
-            color = LightGreenPrimary,
+            color = EmeraldPrimary,
             letterSpacing = 1.sp
         )
     }
@@ -993,13 +1347,15 @@ fun SettingsSwitchRow(
     testTag: String = ""
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(text = title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(text = subtitle, fontSize = 12.sp, color = TextSecondaryLight)
+            Text(text = subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(
             checked = checked,
@@ -1020,6 +1376,7 @@ fun SettingsClickableRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clickable { onClick() }
             .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1029,13 +1386,105 @@ fun SettingsClickableRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f)
         ) {
-            Icon(icon, contentDescription = null, tint = LightGreenPrimary, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(text = title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text(text = subtitle, fontSize = 12.sp, color = TextSecondaryLight)
+                Text(text = subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondaryLight)
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun SystemPermissionRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    isGranted: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (isGranted) EmeraldPrimary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isGranted) EmeraldPrimary else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = if (isGranted) EmeraldPrimary.copy(0.15f) else MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            text = if (isGranted) "GRANTED" else "ACTION NEEDED",
+                            color = if (isGranted) EmeraldPrimary else MaterialTheme.colorScheme.error,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        if (!isGranted) {
+            Button(
+                onClick = onRequestPermission,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Grant", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        } else {
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Default.Settings,
+                    contentDescription = "Manage Permission",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }

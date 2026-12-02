@@ -36,6 +36,9 @@ fun FriendRequestsDialog(
     onRespond: (requestId: String, status: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val incomingRequests = remember(requests) {
+        requests.filter { !it.isOutgoing && it.status == "PENDING" }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -51,21 +54,21 @@ fun FriendRequestsDialog(
             }
         },
         text = {
-            if (requests.isEmpty()) {
+            if (incomingRequests.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No friend requests right now.", color = Color.Gray, fontSize = 14.sp)
+                    Text("No incoming friend requests right now.", color = Color.Gray, fontSize = 14.sp)
                 }
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(requests, key = { it.requestId }) { req ->
+                    items(incomingRequests, key = { it.requestId }) { req ->
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                             shape = RoundedCornerShape(12.dp),
@@ -132,7 +135,7 @@ fun AddFriendDialog(
             Button(
                 onClick = {
                     if (phone.isNotBlank()) {
-                        val formattedPhone = if (phone.trim().startsWith("+")) phone.trim() else "+250 ${phone.trim()}"
+                        val formattedPhone = if (phone.trim().startsWith("+")) phone.trim() else "+257 ${phone.trim()}"
                         val contactName = name.ifBlank { "Yaga User" }
                         onSendRequest(formattedPhone, contactName)
                     }

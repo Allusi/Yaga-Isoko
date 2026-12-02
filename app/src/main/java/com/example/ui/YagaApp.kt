@@ -6,10 +6,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Storefront
@@ -17,12 +19,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.screens.chat.InquiryInboxScreen
 import com.example.ui.screens.chat.ChatDetailScreen
 import com.example.ui.screens.chat.ChatListScreen
 import com.example.ui.screens.chat.YagaFriendsScreen
@@ -32,6 +36,7 @@ import com.example.ui.screens.chat.CallLogsScreen
 import com.example.ui.screens.chat.ActiveCallScreen
 import com.example.ui.screens.chat.OrderHandlingScreen
 import com.example.ui.screens.marketplace.CreateListingDialog
+import com.example.ui.screens.marketplace.EditListingDialog
 import com.example.ui.screens.marketplace.MarketplaceScreen
 import com.example.ui.screens.marketplace.ProductDetailScreen
 import com.example.ui.screens.marketplace.SellerDashboardScreen
@@ -42,11 +47,15 @@ import com.example.ui.screens.profile.ProfileScreen
 import com.example.ui.screens.profile.SettingsScreen
 import com.example.ui.screens.updates.CreateStoryDialog
 import com.example.ui.screens.updates.StoryViewerDialog
+import com.example.ui.screens.updates.UpdatesLocalStore
 import com.example.ui.screens.updates.UpdatesScreen
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalMediaAutoDownloadPolicy
 import com.example.ui.theme.YagaIsokoTheme
+import com.example.ui.theme.stringsForLanguage
 import com.example.ui.viewmodel.MainViewModel
 
 @Composable
@@ -60,6 +69,9 @@ fun YagaApp(
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
     val activeStories by viewModel.activeStories.collectAsStateWithLifecycle()
+    val appContext = LocalContext.current
+    val updatesStore = remember(appContext) { UpdatesLocalStore(appContext) }
+    var lovedStoryIds by remember { mutableStateOf(updatesStore.getLovedStoryIds()) }
 
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
@@ -70,19 +82,23 @@ fun YagaApp(
     val showCreateProduct by viewModel.showCreateProductDialog.collectAsStateWithLifecycle()
     val showCreateStory by viewModel.showCreateStoryDialog.collectAsStateWithLifecycle()
     val showCreateGroup by viewModel.showCreateGroupDialog.collectAsStateWithLifecycle()
+    val showYagaAi by viewModel.showYagaAiScreen.collectAsStateWithLifecycle()
     val showFriendRequests by viewModel.showFriendRequestsDialog.collectAsStateWithLifecycle()
     val showAddFriend by viewModel.showAddFriendDialog.collectAsStateWithLifecycle()
     val showYagaFriends by viewModel.showYagaFriendsPage.collectAsStateWithLifecycle()
     val showCallLogs by viewModel.showCallLogsPage.collectAsStateWithLifecycle()
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val negotiations by viewModel.negotiations.collectAsStateWithLifecycle()
 
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
 
     val showSettingsScreen by viewModel.showSettingsScreen.collectAsStateWithLifecycle()
     val showSellerDashboard by viewModel.showSellerDashboard.collectAsStateWithLifecycle()
+    val editingProduct by viewModel.editingProduct.collectAsStateWithLifecycle()
     val showMyOrders by viewModel.showMyOrders.collectAsStateWithLifecycle()
+    val showInquiriesInbox by viewModel.showInquiriesInbox.collectAsStateWithLifecycle()
     val orders by viewModel.orders.collectAsStateWithLifecycle()
     val showEditProfileDialog by viewModel.showEditProfileDialog.collectAsStateWithLifecycle()
     val profileSetupError by viewModel.profileSetupError.collectAsStateWithLifecycle()
@@ -96,6 +112,8 @@ fun YagaApp(
     val isBackingUp by viewModel.isBackingUp.collectAsStateWithLifecycle()
     val isRestoring by viewModel.isRestoring.collectAsStateWithLifecycle()
     val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
+    val autoBackupWifiOnly by viewModel.autoBackupWifiOnly.collectAsStateWithLifecycle()
+    val appCacheSizeBytes by viewModel.appCacheSizeBytes.collectAsStateWithLifecycle()
 
     val isSystemDark = isSystemInDarkTheme()
     val isDarkTheme = when (themeMode) {
@@ -105,23 +123,31 @@ fun YagaApp(
     }
 
     YagaIsokoTheme(darkTheme = isDarkTheme) {
-        Surface(
+        CompositionLocalProvider(
+            LocalAppStrings provides stringsForLanguage(language),
+            LocalMediaAutoDownloadPolicy provides mediaAutoDownload
+        ) {
+            val strings = LocalAppStrings.current
+            Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
         ) {
             val showOrderTrackingScreen by viewModel.showOrderTrackingScreen.collectAsStateWithLifecycle()
-            val isMainAppBackEnabled = onboardingStep >= 6 && (
+            val isMainAppBackEnabled = onboardingStep >= 5 && (
                 activeCall != null ||
                 selectedStory != null ||
                 showCreateProduct ||
                 showCreateStory ||
                 showCreateGroup ||
+                showYagaAi ||
                 showFriendRequests ||
                 showAddFriend ||
                 showEditProfileDialog ||
                 showOrderTrackingScreen ||
                 activeConversationId != null ||
                 selectedProduct != null ||
+                showInquiriesInbox ||
+                editingProduct != null ||
                 showSettingsScreen ||
                 showSellerDashboard ||
                 showMyOrders ||
@@ -130,12 +156,12 @@ fun YagaApp(
                 currentTab != 0 ||
                 viewModel.hasTabHistory()
             )
-            val isBackHandlerEnabled = if (onboardingStep < 6) onboardingStep > 0 else isMainAppBackEnabled
+            val isBackHandlerEnabled = if (onboardingStep < 5) onboardingStep > 0 else isMainAppBackEnabled
 
             BackHandler(enabled = isBackHandlerEnabled) {
-                if (onboardingStep < 6) {
+                if (onboardingStep < 5) {
                     if (onboardingStep > 0) {
-                        if (onboardingStep == 3) {
+                        if (onboardingStep == 2) {
                             viewModel.resetProfileSetupError()
                         }
                         viewModel.setOnboardingStep(onboardingStep - 1)
@@ -145,7 +171,7 @@ fun YagaApp(
                 }
             }
 
-            if (onboardingStep < 6) {
+            if (onboardingStep < 5) {
         // Render Onboarding Steps
         Crossfade(targetState = onboardingStep, label = "OnboardingCrossfade") { step ->
             when (step) {
@@ -154,22 +180,16 @@ fun YagaApp(
                     onEmailAuthSubmit = { email, password, isSignUp, onResult ->
                         viewModel.handleEmailAuth(email, password, isSignUp, onResult)
                     },
+                    onSendPasswordReset = { email, onResult ->
+                        viewModel.sendPasswordResetEmail(email, onResult)
+                    },
                     onBack = { viewModel.setOnboardingStep(0) }
                 )
-                2 -> AccountTypeScreen(
-                    selectedType = currentUser?.accountType ?: "PERSONAL",
-                    onTypeSelected = { type ->
-                        viewModel.updateTempUserProfile(accountType = type)
-                    },
-                    onNext = { viewModel.nextOnboardingStep() },
-                    onBack = { viewModel.setOnboardingStep(1) }
-                )
-                3 -> ProfileSetupScreen(
+                2 -> ProfileSetupScreen(
                     user = currentUser,
-                    accountType = currentUser?.accountType ?: "PERSONAL",
                     profileSetupError = profileSetupError,
                     onResetError = { viewModel.resetProfileSetupError() },
-                    onProfileCompleted = { name, phone, location, bio, avatarUrl, imageBytes, bName, bCat, bAddr, bHours ->
+                    onProfileCompleted = { name, phone, location, bio, avatarUrl, imageBytes ->
                         viewModel.validateAndSaveOnboardingProfile(
                             name = name,
                             phone = phone,
@@ -177,10 +197,6 @@ fun YagaApp(
                             bio = bio,
                             avatarUrl = avatarUrl,
                             imageBytes = imageBytes,
-                            businessName = bName,
-                            businessCategory = bCat,
-                            businessAddress = bAddr,
-                            businessHours = bHours,
                             onSuccess = {
                                 viewModel.nextOnboardingStep()
                             }
@@ -188,14 +204,15 @@ fun YagaApp(
                     },
                     onBack = { 
                         viewModel.resetProfileSetupError()
-                        viewModel.setOnboardingStep(2) 
+                        viewModel.setOnboardingStep(1) 
                     }
                 )
-                4 -> PermissionsScreen(
+                3 -> PermissionsScreen(
                     onNext = { viewModel.nextOnboardingStep() },
-                    onBack = { viewModel.setOnboardingStep(3) }
+                    onSkip = { viewModel.completeOnboarding() },
+                    onBack = { viewModel.setOnboardingStep(2) }
                 )
-                5 -> AccountReadyScreen(
+                4 -> AccountReadyScreen(
                     user = currentUser,
                     onLaunchApp = { viewModel.completeOnboarding() }
                 )
@@ -204,63 +221,160 @@ fun YagaApp(
     } else {
         // Render Main Application Container
         Box(modifier = Modifier.fillMaxSize()) {
+            val yagaUnreadBadgeCount = remember(conversations, friendRequests) {
+                val unreadChats = conversations.count {
+                    it.unreadCount > 0 &&
+                        !it.conversationId.startsWith("conv_order_") &&
+                        !it.conversationId.startsWith("shop_inquiry_")
+                }
+                val pendingReqs = friendRequests.count { !it.isOutgoing && it.status == "PENDING" }
+                unreadChats + pendingReqs
+            }
+            val isokoCartBadgeCount = remember(cartItems) { cartItems.sumOf { it.second } }
+
             Scaffold(
                 bottomBar = {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 8.dp
-                    ) {
-                        NavigationBarItem(
-                            selected = currentTab == 0,
-                            onClick = { viewModel.selectTab(0) },
-                            icon = { Icon(if (currentTab == 0) Icons.Default.ChatBubble else Icons.Outlined.ChatBubbleOutline, contentDescription = "Yaga") },
-                            label = { Text("Yaga", fontWeight = if (currentTab == 0) FontWeight.Bold else FontWeight.Normal) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = EmeraldPrimary,
-                                selectedTextColor = EmeraldPrimary,
-                                indicatorColor = EmeraldPrimary.copy(alpha = 0.15f)
-                            ),
-                            modifier = Modifier.testTag("tab_yaga_chat")
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                         )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            NavigationBarItem(
+                                selected = currentTab == 0,
+                                onClick = { viewModel.selectTab(0) },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (yagaUnreadBadgeCount > 0) {
+                                                Badge(
+                                                    containerColor = EmeraldPrimary,
+                                                    contentColor = Color.White
+                                                ) {
+                                                    Text(
+                                                        text = if (yagaUnreadBadgeCount > 99) "99+" else "$yagaUnreadBadgeCount",
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            if (currentTab == 0) Icons.Default.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                            contentDescription = strings.tabYaga
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        strings.tabYaga,
+                                        fontWeight = if (currentTab == 0) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = EmeraldPrimary,
+                                    selectedTextColor = EmeraldPrimary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = EmeraldPrimary.copy(alpha = 0.14f)
+                                ),
+                                modifier = Modifier.testTag("tab_yaga_chat")
+                            )
 
-                        NavigationBarItem(
-                            selected = currentTab == 1,
-                            onClick = { viewModel.selectTab(1) },
-                            icon = { Icon(if (currentTab == 1) Icons.Default.ShoppingBag else Icons.Outlined.ShoppingBag, contentDescription = "Isoko") },
-                            label = { Text("Isoko", fontWeight = if (currentTab == 1) FontWeight.Bold else FontWeight.Normal) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = GoldAccent,
-                                selectedTextColor = GoldAccent,
-                                indicatorColor = GoldAccent.copy(alpha = 0.15f)
-                            ),
-                            modifier = Modifier.testTag("tab_isoko_marketplace")
-                        )
+                            NavigationBarItem(
+                                selected = currentTab == 1,
+                                onClick = { viewModel.selectTab(1) },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (isokoCartBadgeCount > 0) {
+                                                Badge(
+                                                    containerColor = GoldAccent,
+                                                    contentColor = Color.Black
+                                                ) {
+                                                    Text(
+                                                        text = if (isokoCartBadgeCount > 99) "99+" else "$isokoCartBadgeCount",
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            if (currentTab == 1) Icons.Default.ShoppingBag else Icons.Outlined.ShoppingBag,
+                                            contentDescription = strings.tabIsoko
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        strings.tabIsoko,
+                                        fontWeight = if (currentTab == 1) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = GoldAccent,
+                                    selectedTextColor = GoldAccent,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = GoldAccent.copy(alpha = 0.15f)
+                                ),
+                                modifier = Modifier.testTag("tab_isoko_marketplace")
+                            )
 
-                        NavigationBarItem(
-                            selected = currentTab == 2,
-                            onClick = { viewModel.selectTab(2) },
-                            icon = { Icon(if (currentTab == 2) Icons.Default.Storefront else Icons.Outlined.Storefront, contentDescription = "Updates") },
-                            label = { Text("Updates", fontWeight = if (currentTab == 2) FontWeight.Bold else FontWeight.Normal) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = EmeraldPrimary,
-                                selectedTextColor = EmeraldPrimary,
-                                indicatorColor = EmeraldPrimary.copy(alpha = 0.15f)
-                            ),
-                            modifier = Modifier.testTag("tab_updates_feed")
-                        )
+                            NavigationBarItem(
+                                selected = currentTab == 2,
+                                onClick = { viewModel.selectTab(2) },
+                                icon = {
+                                    Icon(
+                                        if (currentTab == 2) Icons.Default.Groups else Icons.Outlined.Groups,
+                                        contentDescription = strings.tabUpdates
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        strings.tabUpdates,
+                                        fontWeight = if (currentTab == 2) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = EmeraldPrimary,
+                                    selectedTextColor = EmeraldPrimary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = EmeraldPrimary.copy(alpha = 0.14f)
+                                ),
+                                modifier = Modifier.testTag("tab_updates_feed")
+                            )
 
-                        NavigationBarItem(
-                            selected = currentTab == 3,
-                            onClick = { viewModel.selectTab(3) },
-                            icon = { Icon(if (currentTab == 3) Icons.Default.Person else Icons.Outlined.PersonOutline, contentDescription = "Profile") },
-                            label = { Text("Profile", fontWeight = if (currentTab == 3) FontWeight.Bold else FontWeight.Normal) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = EmeraldPrimary,
-                                selectedTextColor = EmeraldPrimary,
-                                indicatorColor = EmeraldPrimary.copy(alpha = 0.15f)
-                            ),
-                            modifier = Modifier.testTag("tab_profile_settings")
-                        )
+                            NavigationBarItem(
+                                selected = currentTab == 3,
+                                onClick = { viewModel.selectTab(3) },
+                                icon = {
+                                    Icon(
+                                        if (currentTab == 3) Icons.Default.Person else Icons.Outlined.PersonOutline,
+                                        contentDescription = strings.tabProfile
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        strings.tabProfile,
+                                        fontWeight = if (currentTab == 3) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = EmeraldPrimary,
+                                    selectedTextColor = EmeraldPrimary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = EmeraldPrimary.copy(alpha = 0.14f)
+                                ),
+                                modifier = Modifier.testTag("tab_profile_settings")
+                            )
+                        }
                     }
                 }
             ) { innerPadding ->
@@ -277,10 +391,12 @@ fun YagaApp(
                             onOpenCallLogs = { viewModel.toggleCallLogsPage(true) },
                             onOpenRequests = { viewModel.toggleYagaFriendsPage(true) },
                             onAddFriend = { viewModel.toggleYagaFriendsPage(true) },
-                            onCreateGroupClick = { viewModel.toggleCreateGroupDialog(true) },
+                            onOpenYagaAiClick = { viewModel.toggleYagaAiScreen(true) },
                             onTogglePin = { id -> viewModel.togglePinConversation(id) },
                             onToggleUnread = { id -> viewModel.toggleUnreadConversation(id) },
-                            onDeleteConversation = { id -> viewModel.deleteConversation(id) }
+                            onDeleteConversation = { id -> viewModel.deleteConversation(id) },
+                            onClearChat = { id -> viewModel.clearChat(id) },
+                            onRefreshPresence = { viewModel.refreshPresence() }
                         )
 
                         1 -> MarketplaceScreen(
@@ -294,28 +410,73 @@ fun YagaApp(
                             onToggleFavorite = { p -> viewModel.toggleProductFavorite(p) },
                             onInquireProduct = { p -> viewModel.startProductInquiry(p) },
                             onPlaceOrder = { prod, qty, addr, pay, notes -> viewModel.placeOrder(prod, qty, addr, pay, notes) },
-                            onOpenMyOrders = { viewModel.toggleMyOrders(true) },
+                            onPlaceBucketOrders = { items, addr, pay, notes -> viewModel.placeBucketOrders(items, addr, pay, notes) },
+                            onCheckCheckoutReadiness = { viewModel.checkCheckoutReadiness() },
+                            onVerifyAndSubmitOrder = { prod, qty, delivMethod, addr, pay, providerId, payerPhone, paymentRef, notes ->
+                                viewModel.placeVerifiedOrder(
+                                    product = prod,
+                                    quantity = qty,
+                                    deliveryMethod = delivMethod,
+                                    deliveryAddress = addr,
+                                    paymentMethod = pay,
+                                    paymentProviderId = providerId,
+                                    payerPhone = payerPhone,
+                                    paymentReference = paymentRef,
+                                    notes = notes
+                                )
+                            },
+                            onVerifyAndSubmitBucketOrders = { items, delivMethod, addr, pay, providerId, payerPhone, paymentRef, notes ->
+                                viewModel.placeVerifiedBucketOrders(
+                                    items = items,
+                                    deliveryMethod = delivMethod,
+                                    deliveryAddress = addr,
+                                    paymentMethod = pay,
+                                    paymentProviderId = providerId,
+                                    payerPhone = payerPhone,
+                                    paymentReference = paymentRef,
+                                    notes = notes
+                                )
+                            },
+                            onOpenMyOrders = {
+                                viewModel.refreshBuyerOrders()
+                                viewModel.toggleMyOrders(true)
+                            },
+                            onOpenInquiries = { viewModel.toggleInquiriesInbox(true) },
                             cartItems = cartItems,
                             onAddToCart = { prod, qty -> viewModel.addToCart(prod, qty) },
+                            onUpdateCartQuantity = { prodId, qty -> viewModel.updateCartQuantity(prodId, qty) },
                             onRemoveFromCart = { prodId -> viewModel.removeFromCart(prodId) },
-                            onClearCart = { viewModel.clearCart() }
+                            onClearCart = { viewModel.clearCart() },
+                            preferredCurrency = currency,
+                            preferredRegion = region
                         )
 
                         2 -> UpdatesScreen(
                             stories = activeStories,
-                            onOpenStory = { story -> viewModel.openStory(story) },
-                            onCreateStory = { viewModel.toggleCreateStoryDialog(true) }
+                            currentUser = currentUser,
+                            onOpenStory = { story ->
+                                updatesStore.markStoryViewed(story.storyId)
+                                viewModel.openStory(story)
+                            },
+                            onCreateStory = { viewModel.toggleCreateStoryDialog(true) },
+                            onReplyToStory = { story, reply -> viewModel.replyToStory(story, reply) },
+                            lovedStoryIdsOverride = lovedStoryIds,
+                            onToggleLoveStoryOverride = { storyId ->
+                                lovedStoryIds = updatesStore.toggleLoveStory(storyId)
+                            }
                         )
 
                         3 -> ProfileScreen(
                             user = currentUser,
-                            onSwitchAccountType = { type -> viewModel.switchAccountType(type) },
                             onTogglePrivacy = { setting -> viewModel.togglePrivacySetting(setting) },
                             onOpenEditProfile = { viewModel.toggleEditProfileDialog(true) },
                             onOpenSettings = { viewModel.toggleSettingsScreen(true) },
                             onOpenSellerDashboard = { viewModel.toggleSellerDashboard(true) },
                             onOpenMarketplaceListings = { viewModel.selectTab(1) },
-                            onOpenMyOrders = { viewModel.toggleMyOrders(true) },
+                            onOpenMyOrders = {
+                                viewModel.refreshBuyerOrders()
+                                viewModel.toggleMyOrders(true)
+                            },
                             onResetOnboarding = { viewModel.logoutAndReset() }
                         )
                     }
@@ -353,6 +514,17 @@ fun YagaApp(
                     isBackingUp = isBackingUp,
                     isRestoring = isRestoring,
                     backupStatusMessage = backupStatusMessage,
+                    autoBackupWifiOnly = autoBackupWifiOnly,
+                    cacheSizeBytes = appCacheSizeBytes,
+                    onToggleAutoBackupWifiOnly = { enabled ->
+                        viewModel.setAutoBackupWifiOnly(enabled)
+                    },
+                    onClearCache = {
+                        viewModel.clearAppCache()
+                    },
+                    onSendPasswordReset = { cb ->
+                        viewModel.sendPasswordResetEmail(cb)
+                    },
                     onBackupNow = {
                         viewModel.triggerChatBackup { _, _ -> }
                     },
@@ -371,8 +543,8 @@ fun YagaApp(
                 EditProfileDialog(
                     user = currentUser,
                     profileSyncStatus = profileSyncStatus,
-                    onSaveProfile = { name, phone, loc, bio, avatar, bytes, accType, bName, bCat, bAddr, bHours ->
-                        viewModel.updateProfile(name, phone, loc, bio, avatar, bytes, accType, bName, bCat, bAddr, bHours)
+                    onSaveProfile = { name, phone, loc, bio, avatar, bytes ->
+                        viewModel.updateProfile(name, phone, loc, bio, avatar, bytes)
                     },
                     onDismiss = {
                         viewModel.resetProfileSyncStatus()
@@ -388,13 +560,26 @@ fun YagaApp(
                     userProfile = currentUser,
                     allConversations = conversations,
                     onCreateListing = { viewModel.toggleCreateProductDialog(true) },
+                    onEditProduct = { product -> viewModel.setEditingProduct(product) },
+                    onQuickUpdateStock = { product, newStock, isAvailable ->
+                        viewModel.quickUpdateProductStock(product, newStock, isAvailable)
+                    },
+                    onEditShopProfile = { viewModel.toggleEditProfileDialog(true) },
                     onRespondToReview = { orderId, response -> viewModel.respondToOrderReview(orderId, response) },
                     onUpdateOrderStatus = { orderId, status -> viewModel.updateOrderStatus(orderId, status) },
+                    onOrderClick = { order -> 
+                        viewModel.refreshSellerDashboard()
+                        viewModel.toggleOrderTracking(true, order)
+                    },
                     onRefresh = { viewModel.refreshSellerDashboard() },
                     onSelectConversation = { convId ->
                         viewModel.openConversation(convId)
                         viewModel.toggleSellerDashboard(false)
                     },
+                    onChatWithOrderBuyer = { order ->
+                        viewModel.openOrderBuyerChat(order)
+                    },
+                    preferredCurrency = currency,
                     onBack = { viewModel.toggleSellerDashboard(false) }
                 )
             }
@@ -403,21 +588,24 @@ fun YagaApp(
                 MyOrdersScreen(
                     orders = orders,
                     userId = currentUser?.userId,
+                    preferredCurrency = currency,
                     onSubmitReview = { order, rating, comment -> viewModel.submitOrderReview(order, rating, comment) },
-                    onTrackOrder = { order -> 
+                    onTrackOrder = { order ->
                         viewModel.refreshBuyerOrders()
                         viewModel.toggleOrderTracking(true, order)
                     },
+                    onUpdateOrderStatus = { id, status -> viewModel.updateOrderStatus(id, status) },
                     onBack = { viewModel.toggleMyOrders(false) }
                 )
             }
             activeConversationId?.let { convId ->
                 val activeConv = conversations.firstOrNull { it.conversationId == convId }
-                val activeMessages by viewModel.getMessagesForConversation(convId).collectAsStateWithLifecycle(emptyList())
+                val messagesFlow = remember(convId) { viewModel.getMessagesForConversation(convId) }
+                val activeMessages by messagesFlow.collectAsStateWithLifecycle(emptyList())
 
                 LaunchedEffect(convId, activeMessages) {
                     if (activeMessages.any { !it.isOutgoing && it.status != "READ" }) {
-                        viewModel.openConversation(convId)
+                        viewModel.markConversationRead(convId)
                     }
                 }
 
@@ -427,13 +615,40 @@ fun YagaApp(
                     products = products,
                     orders = orders,
                     currentUser = currentUser,
+                    negotiations = negotiations,
                     onSendMessage = { text, mediaUrl, mediaType -> viewModel.sendMessage(convId, text, mediaUrl, mediaType) },
                     onToggleReaction = { msgId, emoji -> viewModel.toggleMessageReaction(msgId, emoji) },
                     onStartCall = { name, phone, isVideo -> viewModel.startCall(name, phone, isVideo) },
                     onUpdateGroupMembers = { id, members, admins, count -> viewModel.updateGroupMembers(id, members, admins, count) },
                     onUpdateGroupDetails = { id, title, desc -> viewModel.updateGroupDetails(id, title, desc) },
                     onOrderClick = { order -> viewModel.toggleOrderTracking(true, order) },
+                    onOrderNow = { product -> viewModel.openProductDetail(product) },
+                    onPlaceOrder = { prod, qty, addr, pay, notes -> viewModel.placeOrder(prod, qty, addr, pay, notes) },
+                    onCheckCheckoutReadiness = { viewModel.checkCheckoutReadiness() },
+                    onVerifyAndSubmitOrder = { prod, qty, delivMethod, addr, pay, providerId, payerPhone, paymentRef, notes ->
+                        viewModel.placeVerifiedOrder(
+                            product = prod,
+                            quantity = qty,
+                            deliveryMethod = delivMethod,
+                            deliveryAddress = addr,
+                            paymentMethod = pay,
+                            paymentProviderId = providerId,
+                            payerPhone = payerPhone,
+                            paymentReference = paymentRef,
+                            notes = notes
+                        )
+                    },
+                    onUpdateWallpaper = { color, pattern -> viewModel.updateChatWallpaper(color, pattern) },
                     onTypingStatusChanged = { isTyping -> viewModel.sendTypingStatus(convId, isTyping) },
+                    onClearChat = { viewModel.clearChat(convId) },
+                    onProposeBid = { pId, price -> viewModel.proposeNegotiationBid(pId, price) },
+                    onUpdateNegotiationStatus = { negId, status -> viewModel.updateNegotiationStatus(negId, status) },
+                    mediaAutoDownload = mediaAutoDownload,
+                    allConversations = conversations,
+                    friendRequests = friendRequests,
+                    preferredCurrency = currency,
+                    defaultRegion = region,
+                    onOpenConversation = { targetConvId -> viewModel.openConversation(targetConvId) },
                     onBack = { viewModel.closeConversation() }
                 )
             }
@@ -444,21 +659,64 @@ fun YagaApp(
                 activeOrder?.let { order ->
                     OrderHandlingScreen(
                         order = orders.find { it.orderId == order.orderId } ?: order,
+                        currentUserId = currentUser?.userId,
+                        preferredCurrency = currency,
+                        onUpdateStatus = { id, status -> viewModel.updateOrderStatus(id, status) },
                         onBack = { viewModel.toggleOrderTracking(false) }
                     )
                 }
             }
 
-            selectedProduct?.let { product ->
-                ProductDetailScreen(
-                    product = product,
-                    onAddToCart = { qty -> viewModel.addToCart(product, qty) },
-                    onPlaceOrder = { qty, address, payment, notes ->
-                        viewModel.placeOrder(product, qty, address, payment, notes)
+            if (showInquiriesInbox) {
+                InquiryInboxScreen(
+                    conversations = conversations,
+                    onOpenChat = { id -> 
+                        viewModel.openConversation(id) 
+                        viewModel.toggleInquiriesInbox(false)
                     },
-                    onChatSeller = { viewModel.startProductInquiry(product) },
-                    onOpenMyOrders = { viewModel.toggleMyOrders(true) },
-                    onToggleFavorite = { viewModel.toggleProductFavorite(product) },
+                    onBack = { viewModel.toggleInquiriesInbox(false) }
+                )
+            }
+
+            selectedProduct?.let { product ->
+                val currentProduct = products.find { it.productId == product.productId } ?: product
+                val productReviews = orders.filter { it.productId == product.productId && it.rating != null }
+                val reviewsFlow = remember(product.productId) { viewModel.getProductReviews(product.productId) }
+                val dedicatedReviews by reviewsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                ProductDetailScreen(
+                    product = currentProduct,
+                    productReviews = productReviews,
+                    dedicatedReviews = dedicatedReviews,
+                    onSubmitReview = { rating, comment ->
+                        viewModel.submitProductReview(currentProduct, rating, comment)
+                    },
+                    onAddToCart = { qty -> viewModel.addToCart(currentProduct, qty) },
+                    onPlaceOrder = { qty, address, payment, notes ->
+                        viewModel.placeOrder(currentProduct, qty, address, payment, notes)
+                    },
+                    onCheckCheckoutReadiness = { viewModel.checkCheckoutReadiness() },
+                    onVerifyAndSubmitOrder = { qty, delivMethod, addr, pay, providerId, payerPhone, paymentRef, notes ->
+                        viewModel.placeVerifiedOrder(
+                            product = currentProduct,
+                            quantity = qty,
+                            deliveryMethod = delivMethod,
+                            deliveryAddress = addr,
+                            paymentMethod = pay,
+                            paymentProviderId = providerId,
+                            payerPhone = payerPhone,
+                            paymentReference = paymentRef,
+                            notes = notes
+                        )
+                    },
+                    onChatSeller = { viewModel.startProductInquiry(currentProduct) },
+                    onOpenMyOrders = {
+                        viewModel.refreshBuyerOrders()
+                        viewModel.toggleMyOrders(true)
+                    },
+                    preferredCurrency = currency,
+                    defaultRegion = region,
+                    onToggleFavorite = { viewModel.toggleProductFavorite(currentProduct) },
                     onBack = { viewModel.closeProductDetail() }
                 )
             }
@@ -466,8 +724,17 @@ fun YagaApp(
             selectedStory?.let { story ->
                 StoryViewerDialog(
                     story = story,
-                    onReply = { reply ->
-                        viewModel.sendMessage("conv_1", "Replying to story: '$reply'")
+                    allStories = activeStories,
+                    lovedStoryIds = lovedStoryIds,
+                    onSelectStory = { nextStory ->
+                        updatesStore.markStoryViewed(nextStory.storyId)
+                        viewModel.openStory(nextStory)
+                    },
+                    onToggleLoveStory = { storyId ->
+                        lovedStoryIds = updatesStore.toggleLoveStory(storyId)
+                    },
+                    onReply = { targetStory, reply ->
+                        viewModel.replyToStory(targetStory, reply)
                     },
                     onDismiss = { viewModel.closeStory() }
                 )
@@ -475,6 +742,7 @@ fun YagaApp(
 
             if (showCreateProduct) {
                 CreateListingDialog(
+                    defaultRegion = region,
                     onCreateProduct = { title, desc, price, cat, loc, imageUrls, condition, stockCount ->
                         viewModel.createProduct(title, desc, price, cat, loc, imageUrls, condition, stockCount)
                     },
@@ -482,9 +750,21 @@ fun YagaApp(
                 )
             }
 
+            editingProduct?.let { product ->
+                EditListingDialog(
+                    product = product,
+                    onUpdateProduct = { id, title, desc, price, cat, loc, imageUrls, condition, stock, isAvailable ->
+                        viewModel.updateProduct(id, title, desc, price, cat, loc, imageUrls, condition, stock, isAvailable)
+                    },
+                    onDismiss = { viewModel.setEditingProduct(null) }
+                )
+            }
+
             if (showCreateStory) {
                 CreateStoryDialog(
-                    onPostStory = { caption -> viewModel.postStory(caption) },
+                    onPostStory = { caption, mediaUri, backdropTheme ->
+                        viewModel.postStory(caption, mediaUri, backdropTheme)
+                    },
                     onDismiss = { viewModel.toggleCreateStoryDialog(false) }
                 )
             }
@@ -518,13 +798,20 @@ fun YagaApp(
                 YagaFriendsScreen(
                     friendRequests = friendRequests,
                     conversations = conversations,
+                    currentUserId = currentUser?.userId ?: "",
+                    currentUserPhone = currentUser?.phone ?: "",
+                    allowContactSync = currentUser?.allowContactSync != false,
                     onSearchUsers = { query -> viewModel.searchUsers(query) },
                     onSyncContacts = { contacts -> viewModel.syncContacts(contacts) },
                     onSendFriendRequest = { phone, name -> viewModel.sendFriendRequest(phone, name) },
                     onRespondRequest = { reqId, status -> viewModel.respondFriendRequest(reqId, status) },
+                    onCancelRequest = { reqId -> viewModel.cancelSentFriendRequest(reqId) },
                     onOpenChat = { id ->
                         viewModel.toggleYagaFriendsPage(false)
                         viewModel.openConversation(id)
+                    },
+                    onOpenChatWithUser = { user ->
+                        viewModel.openChatWithUser(user)
                     },
                     onBack = { viewModel.toggleYagaFriendsPage(false) }
                 )
@@ -537,6 +824,12 @@ fun YagaApp(
                     onClearCallLogs = { viewModel.clearCallLogs() },
                     onTriggerSimulatedIncomingCall = { viewModel.triggerSimulatedIncomingCall() },
                     onBack = { viewModel.toggleCallLogsPage(false) }
+                )
+            }
+
+            if (showYagaAi) {
+                com.example.ui.screens.chat.YagaAiScreen(
+                    onBack = { viewModel.toggleYagaAiScreen(false) }
                 )
             }
 
@@ -553,6 +846,7 @@ fun YagaApp(
             }
         }
     }
+}
 }
 }
 }

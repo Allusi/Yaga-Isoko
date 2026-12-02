@@ -8,18 +8,19 @@ import java.util.Locale
 object TimeUtils {
 
     fun formatLastSeenStatus(isOnline: Boolean, lastSeenTimestamp: Long): String {
-        if (isOnline) return "online"
+        if (isOnline) return "Online"
+        if (lastSeenTimestamp <= 0L) return "Offline"
         
-        val now = System.currentTimeMillis()
+        val now = com.example.data.SupabaseConfig.currentServerTimeMillis()
         val diffMs = now - lastSeenTimestamp
         
         if (diffMs < 60_000L) {
-            return "last seen just now"
+            return "Last seen just now"
         }
         
         val diffMins = diffMs / (1000 * 60)
         if (diffMins < 60) {
-            return "last seen $diffMins min${if (diffMins > 1) "s" else ""} ago"
+            return "Last seen $diffMins min${if (diffMins > 1) "s" else ""} ago"
         }
         
         val calNow = Calendar.getInstance()
@@ -32,7 +33,7 @@ object TimeUtils {
         val formattedTime = timeFormat.format(Date(lastSeenTimestamp))
         
         if (isToday) {
-            return "last seen today at $formattedTime"
+            return "Last seen today at $formattedTime"
         }
         
         calNow.add(Calendar.DAY_OF_YEAR, -1)
@@ -40,10 +41,10 @@ object TimeUtils {
                 calNow.get(Calendar.DAY_OF_YEAR) == calLastSeen.get(Calendar.DAY_OF_YEAR)
                 
         if (isYesterday) {
-            return "last seen yesterday at $formattedTime"
+            return "Last seen yesterday at $formattedTime"
         }
         
         val dateFormat = SimpleDateFormat("dd/MM/yyyy 'at' HH:mm", Locale.getDefault())
-        return "last seen " + dateFormat.format(Date(lastSeenTimestamp))
+        return "Last seen " + dateFormat.format(Date(lastSeenTimestamp))
     }
 }

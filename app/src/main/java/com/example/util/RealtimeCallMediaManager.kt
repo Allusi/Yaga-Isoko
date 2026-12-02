@@ -136,27 +136,15 @@ class RealtimeCallMediaManager(private val context: Context) {
 
     fun processCameraFrame(imageProxy: ImageProxy): String? {
         try {
-            val jpegBytes = imageProxy.toJpeg() ?: return null
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = 2 // downsample
-            }
-            val originalBitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, options) ?: return null
-            
-            // Scale to standard small resolution for smooth realtime socket transfer
-            val scaleWidth = 180
-            val scaleHeight = (originalBitmap.height * (scaleWidth.toFloat() / originalBitmap.width)).toInt()
-            val scaledBitmap = Bitmap.createScaledBitmap(originalBitmap, scaleWidth, scaleHeight, true)
-            
-            val baos = ByteArrayOutputStream()
-            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 20, baos) // 20% quality is perfect
-            
-            if (originalBitmap != scaledBitmap) {
-                originalBitmap.recycle()
-            }
-            scaledBitmap.recycle()
-            
-            val compressedBytes = baos.toByteArray()
-            return Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
+            val rawBitmap = imageProxyToBitmap(imageProxy) ?: return null
+            val rotationDegrees = imageProxy.imageInfo.rotationDegrees
+            return encodeBitmapToHdJpegBase64(
+                source = rawBitmap,
+                rotationDegrees = rotationDegrees,
+                maxLongSide = HD_MAX_LONG_SIDE,
+                initialQuality = HD_JPEG_QUALITY,
+                recycleSource = true
+            )
         } catch (e: Exception) {
             Log.e("RealtimeMedia", "Error processing camera frame: ${e.message}")
             return null
@@ -165,30 +153,139 @@ class RealtimeCallMediaManager(private val context: Context) {
         }
     }
 
-    private fun ImageProxy.toJpeg(): ByteArray? {
+    private fun imageProxyToBitmap(imageProxy: ImageProxy): Bitmap? {
         try {
-            val yBuffer = planes[0].buffer
-            val uBuffer = planes[1].buffer
-            val vBuffer = planes[2].buffer
+            return imageProxy.toBitmap()
+        } catch (t: Throwable) {
+            Log.w("RealtimeMedia", "ImageProxy.toBitmap() fallback triggered: ${t.message}")
+        }
+        return decodeYuv420888Fallback(imageProxy)
+    }
 
-            val ySize = yBuffer.remaining()
-            val uSize = uBuffer.remaining()
-            val vSize = vBuffer.remaining()
-
-            val nv21 = ByteArray(ySize + uSize + vSize)
-
-            yBuffer.get(nv21, 0, ySize)
-            vBuffer.get(nv21, ySize, vSize)
-            uBuffer.get(nv21, ySize + vSize, uSize)
-
-            val yuvImage = YuvImage(nv21, ImageFormat.NV21, this.width, this.height, null)
-            val out = ByteArrayOutputStream()
-            yuvImage.compressToJpeg(Rect(0, 0, this.width, this.height), 50, out)
-            return out.toByteArray()
-        } catch (e: Exception) {
-            Log.e("RealtimeMedia", "toJpeg failed: ${e.message}")
+    private fun decodeYuv420888Fallback(imageProxy: ImageProxy): Bitmap? {
+        if (imageProxy.format != ImageFormat.YUV_420_888 || imageProxy.planes.size < 3) {
             return null
         }
+        return try {
+            val nv21 = yuv420888ToNv21(imageProxy)
+            val yuvImage = YuvImage(nv21, ImageFormat.NV21, imageProxy.width, imageProxy.height, null)
+            val out = ByteArrayOutputStream()
+            yuvImage.compressToJpeg(Rect(0, 0, imageProxy.width, imageProxy.height), 92, out)
+            val jpegBytes = out.toByteArray()
+            BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+        } catch (e: Exception) {
+            Log.e("RealtimeMedia", "YUV fallback decode failed: ${e.message}")
+            null
+        }
+    }
+
+    internal fun yuv420888ToNv21(image: ImageProxy): ByteArray {
+        val width = image.width
+        val height = image.height
+        val ySize = width * height
+        val uvSize = ySize / 2
+        val nv21 = ByteArray(ySize + uvSize)
+
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+
+        val yBuffer = yPlane.buffer.duplicate().apply { rewind() }
+        val uBuffer = uPlane.buffer.duplicate().apply { rewind() }
+        val vBuffer = vPlane.buffer.duplicate().apply { rewind() }
+
+        val yRowStride = yPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
+
+        var pos = 0
+        if (yRowStride == width && yPixelStride == 1) {
+            yBuffer.get(nv21, 0, ySize)
+            pos = ySize
+        } else {
+            for (row in 0 until height) {
+                val rowStart = row * yRowStride
+                if (yPixelStride == 1) {
+                    yBuffer.position(rowStart)
+                    yBuffer.get(nv21, pos, width)
+                    pos += width
+                } else {
+                    for (col in 0 until width) {
+                        nv21[pos++] = yBuffer.get(rowStart + col * yPixelStride)
+                    }
+                }
+            }
+        }
+
+        val chromaHeight = height / 2
+        val chromaWidth = width / 2
+        val vRowStride = vPlane.rowStride
+        val vPixelStride = vPlane.pixelStride
+        val uRowStride = uPlane.rowStride
+        val uPixelStride = uPlane.pixelStride
+
+        for (row in 0 until chromaHeight) {
+            val vRowStart = row * vRowStride
+            val uRowStart = row * uRowStride
+            for (col in 0 until chromaWidth) {
+                nv21[pos++] = vBuffer.get(vRowStart + col * vPixelStride)
+                nv21[pos++] = uBuffer.get(uRowStart + col * uPixelStride)
+            }
+        }
+
+        return nv21
+    }
+
+    internal fun encodeBitmapToHdJpegBase64(
+        source: Bitmap,
+        rotationDegrees: Int,
+        maxLongSide: Int = HD_MAX_LONG_SIDE,
+        initialQuality: Int = HD_JPEG_QUALITY,
+        recycleSource: Boolean = false
+    ): String? {
+        val normRotation = ((rotationDegrees % 360) + 360) % 360
+        val swapsAxes = normRotation == 90 || normRotation == 270
+        val rotatedWidth = if (swapsAxes) source.height else source.width
+        val rotatedHeight = if (swapsAxes) source.width else source.height
+        val longSide = maxOf(rotatedWidth, rotatedHeight)
+        val scale = if (longSide > maxLongSide && longSide > 0) {
+            maxLongSide.toFloat() / longSide.toFloat()
+        } else {
+            1f
+        }
+
+        val outputBitmap = if (normRotation != 0 || scale != 1f) {
+            val matrix = android.graphics.Matrix().apply {
+                if (normRotation != 0) postRotate(normRotation.toFloat())
+                if (scale != 1f) postScale(scale, scale)
+            }
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        } else {
+            source
+        }
+
+        return try {
+            val baos = ByteArrayOutputStream()
+            outputBitmap.compress(Bitmap.CompressFormat.JPEG, initialQuality, baos)
+            if (baos.size() > MAX_WS_FRAME_BYTES) {
+                baos.reset()
+                outputBitmap.compress(Bitmap.CompressFormat.JPEG, FALLBACK_JPEG_QUALITY, baos)
+            }
+            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            if (outputBitmap !== source) {
+                outputBitmap.recycle()
+            }
+            if (recycleSource && !source.isRecycled) {
+                source.recycle()
+            }
+        }
+    }
+
+    companion object {
+        private const val HD_MAX_LONG_SIDE = 1280
+        private const val HD_JPEG_QUALITY = 80
+        private const val FALLBACK_JPEG_QUALITY = 66
+        private const val MAX_WS_FRAME_BYTES = 160_000
     }
 
     fun release() {

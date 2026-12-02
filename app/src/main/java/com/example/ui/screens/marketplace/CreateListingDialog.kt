@@ -30,6 +30,8 @@ import coil.compose.AsyncImage
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.TextSecondaryLight
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun CreateListingDialog(
@@ -43,16 +45,29 @@ fun CreateListingDialog(
         condition: String,
         stockCount: Int
     ) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    defaultRegion: String = "Bujumbura"
 ) {
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var priceStr by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Electronics") }
-    var location by remember { mutableStateOf("Bujumbura Mairie") }
+    var location by remember(defaultRegion) {
+        mutableStateOf(
+            if (defaultRegion.equals("Bujumbura", ignoreCase = true) || defaultRegion.isBlank()) {
+                "Bujumbura Mairie"
+            } else {
+                defaultRegion
+            }
+        )
+    }
     var condition by remember { mutableStateOf("Brand New") }
     var stockStr by remember { mutableStateOf("10") }
     var attemptSubmitted by remember { mutableStateOf(false) }
+
+    var isPublishing by remember { mutableStateOf(false) }
+    var isSuccess by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
     val priceVal = priceStr.toDoubleOrNull()
     val stockVal = stockStr.toIntOrNull()
@@ -114,44 +129,78 @@ fun CreateListingDialog(
     )
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isPublishing && !isSuccess) onDismiss() },
         confirmButton = {
-            Button(
-                onClick = {
-                    attemptSubmitted = true
-                    if (!hasErrors && priceVal != null && stockVal != null) {
-                        val finalImages = if (selectedImageUris.isEmpty()) listOf(defaultSampleImages.random()) else selectedImageUris.toList()
-                        onCreateProduct(
-                            title.trim(),
-                            description.trim(),
-                            priceVal,
-                            category,
-                            location.trim(),
-                            finalImages,
-                            condition,
-                            stockVal
-                        )
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
-                modifier = Modifier.testTag("publish_listing_confirm_button")
-            ) {
-                Text("Publish Listing", fontWeight = FontWeight.Bold)
+            if (!isPublishing && !isSuccess) {
+                Button(
+                    onClick = {
+                        attemptSubmitted = true
+                        if (!hasErrors && priceVal != null && stockVal != null) {
+                            isPublishing = true
+                            coroutineScope.launch {
+                                val finalImages = if (selectedImageUris.isEmpty()) listOf(defaultSampleImages.random()) else selectedImageUris.toList()
+                                onCreateProduct(
+                                    title.trim(),
+                                    description.trim(),
+                                    priceVal,
+                                    category,
+                                    location.trim(),
+                                    finalImages,
+                                    condition,
+                                    stockVal
+                                )
+                                kotlinx.coroutines.delay(900)
+                                isPublishing = false
+                                isSuccess = true
+                                kotlinx.coroutines.delay(1000)
+                                onDismiss()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
+                    modifier = Modifier.testTag("publish_listing_confirm_button")
+                ) {
+                    Text("Publish Listing", fontWeight = FontWeight.Bold)
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            if (!isPublishing && !isSuccess) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         },
         title = { Text("List New Product / Service", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
+            if (isPublishing || isSuccess) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        if (isPublishing) {
+                            CircularProgressIndicator(color = GoldAccent)
+                            Text("Publishing listing to Isoko...", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        } else if (isSuccess) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(56.dp))
+                            Text("Listing published successfully! ✨", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = EmeraldPrimary)
+                            Text("Now live in Isoko marketplace.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                 if (attemptSubmitted && hasErrors) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -372,6 +421,7 @@ fun CreateListingDialog(
                 )
             }
         }
-    )
+    }
+)
 }
 

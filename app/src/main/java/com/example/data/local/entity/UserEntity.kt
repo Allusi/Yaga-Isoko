@@ -20,9 +20,18 @@ data class UserEntity(
     val verified: Boolean = true,
     val isOnboarded: Boolean = false,
     val onlinePresence: Boolean = true,
-    val lastSeenTimestamp: Long = System.currentTimeMillis(),
+    val lastSeenTimestamp: Long = 0L,
     val allowContactSync: Boolean = true,
     val allowReadReceipts: Boolean = true,
-    val lastBackupTime: Long = 0L
+    val lastBackupTime: Long = 0L,
+    val chatWallpaperColor: String = "0xFFE5DDD5",
+    val chatWallpaperPattern: String = "None"
 )
+
+fun UserEntity?.hasSellerHubProfile(): Boolean {
+    return this != null &&
+        accountType.equals("BUSINESS", ignoreCase = true) &&
+        businessName.trim().isNotBlank()
+}
+
 

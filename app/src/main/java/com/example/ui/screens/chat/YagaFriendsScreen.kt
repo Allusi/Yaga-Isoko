@@ -22,32 +22,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.ContactsContract
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.FriendRequestEntity
 import com.example.data.local.entity.UserEntity
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
-
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
 import com.example.service.ContactManager
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YagaFriendsScreen(
     friendRequests: List<FriendRequestEntity>,
     conversations: List<ConversationEntity>,
+    currentUserId: String = "",
+    currentUserPhone: String = "",
     onSearchUsers: suspend (String) -> List<UserEntity>,
     onSyncContacts: suspend (List<String>) -> List<UserEntity>,
     onSendFriendRequest: suspend (String, String) -> Unit,
     onRespondRequest: suspend (String, String) -> Unit,
+    onCancelRequest: suspend (String) -> Unit = { reqId -> onRespondRequest(reqId, "CANCELLED") },
     onOpenChat: (String) -> Unit,
+    onOpenChatWithUser: (UserEntity) -> Unit = { user -> onOpenChat(user.phone) },
+    allowContactSync: Boolean = true,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -60,41 +66,102 @@ fun YagaFriendsScreen(
     var isSyncingContacts by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    val pendingRequests = remember(friendRequests) { friendRequests.filter { it.status == "PENDING" } }
-    
-    val context = LocalContext.current
-    val contactsPermissionState = rememberPermissionState(Manifest.permission.READ_CONTACTS)
-    var hasRequestedSync by remember { mutableStateOf(false) }
-    var showPermissionExplanationDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(contactsPermissionState.status.isGranted, hasRequestedSync) {
-        if (contactsPermissionState.status.isGranted && hasRequestedSync) {
-            hasRequestedSync = false
-            isSyncingContacts = true
-            try {
-                val contactManager = ContactManager(context.createAttributionContext("contacts"))
-                val phoneNumbers = contactManager.getLocalPhoneNumbers()
-                
-                val contactsOnApp = onSyncContacts(phoneNumbers)
-                searchResults = contactsOnApp
-                if (contactsOnApp.isEmpty()) {
-                    statusMessage = "No contacts found using Yaga Isoko."
-                } else {
-                    statusMessage = "Found ${contactsOnApp.size} contacts on Yaga Isoko!"
-                }
-            } catch (e: Exception) {
-                statusMessage = "Failed to sync contacts."
-            } finally {
-                isSyncingContacts = false
-            }
-        } else if (!contactsPermissionState.status.isGranted && hasRequestedSync) {
-             // Let the system handle the permission dialog.
-             // If denied permanently, we could reset hasRequestedSync here.
+    val incomingRequests = remember(friendRequests) {
+        friendRequests.filter { !it.isOutgoing && it.status == "PENDING" }
+    }
+    val sentRequests = remember(friendRequests) {
+        friendRequests.filter { it.isOutgoing && it.status == "PENDING" }
+    }
+    val visibleSearchResults = remember(searchResults, currentUserId, currentUserPhone) {
+        val myDigits = currentUserPhone.filter { it.isDigit() }
+        searchResults.filter { u ->
+            val uDigits = u.phone.filter { it.isDigit() }
+            val sameId = currentUserId.isNotBlank() && u.userId == currentUserId
+            val samePhone = myDigits.isNotBlank() && uDigits.isNotBlank() &&
+                (myDigits == uDigits || (myDigits.length >= 8 && uDigits.length >= 8 && myDigits.takeLast(8) == uDigits.takeLast(8)))
+            !sameId && !samePhone
+        }
+    }
+    val directConversations = remember(conversations) {
+        conversations.filter {
+            !it.isGroup &&
+                !it.conversationId.startsWith("shop_inquiry_") &&
+                !it.conversationId.startsWith("conv_order_")
         }
     }
     
+    val context = LocalContext.current
+    var hasContactsPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasRequestedSync by remember { mutableStateOf(false) }
+    var showPermissionExplanationDialog by remember { mutableStateOf(false) }
+    var permissionDeniedBanner by remember { mutableStateOf(false) }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasContactsPermission = granted
+        if (granted) {
+            permissionDeniedBanner = false
+            hasRequestedSync = true
+        } else {
+            hasRequestedSync = false
+            permissionDeniedBanner = true
+            statusMessage = "Contacts permission was denied. Enable Contacts access in App Settings to sync your address book."
+        }
+    }
+
+    LaunchedEffect(hasContactsPermission, hasRequestedSync) {
+        if (hasContactsPermission && hasRequestedSync) {
+            hasRequestedSync = false
+            permissionDeniedBanner = false
+            isSyncingContacts = true
+            try {
+                val contactManager = ContactManager(context.applicationContext ?: context)
+                val phoneNumbers = contactManager.getLocalPhoneNumbers()
+
+                val contactsOnApp = onSyncContacts(phoneNumbers)
+                searchResults = contactsOnApp
+                val myDigits = currentUserPhone.filter { it.isDigit() }
+                val visibleMatches = contactsOnApp.filter { u ->
+                    val uDigits = u.phone.filter { it.isDigit() }
+                    val sameId = currentUserId.isNotBlank() && u.userId == currentUserId
+                    val samePhone = myDigits.isNotBlank() && uDigits.isNotBlank() &&
+                        (myDigits == uDigits || (myDigits.length >= 8 && uDigits.length >= 8 && myDigits.takeLast(8) == uDigits.takeLast(8)))
+                    !sameId && !samePhone
+                }
+                if (visibleMatches.isEmpty()) {
+                    if (phoneNumbers.isEmpty()) {
+                        statusMessage = "No contacts found in device address book. Use Search above to find friends!"
+                    } else {
+                        statusMessage = "Scanned ${phoneNumbers.size} contacts: none are registered on Yaga yet."
+                    }
+                } else {
+                    statusMessage = "Found ${visibleMatches.size} contact${if (visibleMatches.size == 1) "" else "s"} on Yaga Isoko!"
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("YagaFriendsScreen", "Error syncing contacts: ${e.message}", e)
+                statusMessage = "Failed to sync contacts. Please check your connection and try again."
+            } finally {
+                isSyncingContacts = false
+            }
+        }
+    }
+
     val launchContactSync = {
-        if (contactsPermissionState.status.isGranted) {
+        val currentlyGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        hasContactsPermission = currentlyGranted
+        if (!allowContactSync) {
+            permissionDeniedBanner = false
+            statusMessage = "Auto Contact Syncing is turned off in Settings. Enable it in Privacy Settings to sync contacts."
+        } else if (currentlyGranted) {
+            permissionDeniedBanner = false
             hasRequestedSync = true
         } else {
             showPermissionExplanationDialog = true
@@ -179,8 +246,7 @@ fun YagaFriendsScreen(
                 Button(
                     onClick = {
                         showPermissionExplanationDialog = false
-                        hasRequestedSync = true
-                        contactsPermissionState.launchPermissionRequest()
+                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                     shape = RoundedCornerShape(12.dp),
@@ -244,7 +310,7 @@ fun YagaFriendsScreen(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     text = {
-                        BadgeBox(badgeCount = pendingRequests.size) {
+                        BadgeBox(badgeCount = incomingRequests.size) {
                             Text("Requests", fontWeight = FontWeight.Bold)
                         }
                     },
@@ -254,7 +320,7 @@ fun YagaFriendsScreen(
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("My Friends (${conversations.size})", fontWeight = FontWeight.Bold) },
+                    text = { Text("My Friends (${directConversations.size})", fontWeight = FontWeight.Bold) },
                     icon = { Icon(Icons.Default.People, contentDescription = null) },
                     modifier = Modifier.testTag("tab_friends_list")
                 )
@@ -271,10 +337,38 @@ fun YagaFriendsScreen(
                     Row(
                         modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(msg, color = EmeraldDark, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        IconButton(onClick = { statusMessage = null }, modifier = Modifier.size(24.dp)) {
+                        Text(
+                            text = msg,
+                            color = EmeraldDark,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (permissionDeniedBanner) {
+                            TextButton(
+                                onClick = {
+                                    try {
+                                        val intent = Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null)
+                                        )
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) { }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("Settings", color = EmeraldPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                statusMessage = null
+                                permissionDeniedBanner = false
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = EmeraldPrimary)
                         }
                     }
@@ -364,12 +458,16 @@ fun YagaFriendsScreen(
                             Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = EmeraldPrimary)
                             }
-                        } else if (searchResults.isEmpty()) {
+                        } else if (visibleSearchResults.isEmpty()) {
                             Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Icon(Icons.Outlined.PersonSearch, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(56.dp))
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    Text("No users found matching '$searchQuery'", color = TextSecondaryLight, fontSize = 14.sp)
+                                    Text(
+                                        text = if (searchQuery.isBlank()) "Search for friends above" else "No users found matching '$searchQuery'",
+                                        color = TextSecondaryLight,
+                                        fontSize = 14.sp
+                                    )
                                     Text("Try searching with exact phone or full name", color = TextSecondaryLight, fontSize = 12.sp)
                                 }
                             }
@@ -378,28 +476,45 @@ fun YagaFriendsScreen(
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(searchResults, key = { it.userId }) { user ->
+                                items(visibleSearchResults, key = { it.userId }) { user ->
                                     val cleanUserPhone = user.phone.filter { it.isDigit() }.takeLast(8)
-                                    val req = friendRequests.find {
-                                        it.senderPhone.filter { c -> c.isDigit() }.takeLast(8) == cleanUserPhone ||
-                                        it.recipientPhone.filter { c -> c.isDigit() }.takeLast(8) == cleanUserPhone
-                                    }
+                                    val req = if (cleanUserPhone.isNotEmpty()) {
+                                        friendRequests.find {
+                                            it.senderPhone.filter { c -> c.isDigit() }.takeLast(8) == cleanUserPhone ||
+                                                it.recipientPhone.filter { c -> c.isDigit() }.takeLast(8) == cleanUserPhone
+                                        }
+                                    } else null
                                     val requestStatus = req?.status
-                                    val conversation = conversations.find {
-                                        it.participantPhone.filter { c -> c.isDigit() }.takeLast(8) == cleanUserPhone
+                                    val conversation = if (cleanUserPhone.isNotEmpty()) {
+                                        directConversations.find {
+                                            it.participantPhone.filter { c -> c.isDigit() }.takeLast(8) == cleanUserPhone
+                                        }
+                                    } else {
+                                        directConversations.find { it.participantId == user.userId }
                                     }
-                                    val convId = conversation?.conversationId ?: user.phone
-                                    
+
                                     UserSearchResultCard(
                                         user = user,
                                         requestStatus = requestStatus,
+                                        isOutgoingRequest = req?.isOutgoing == true,
                                         onSendRequest = {
-                                            coroutineScope.launch {
-                                                onSendFriendRequest(user.phone, user.name)
-                                                statusMessage = "Friend request sent to ${user.name}!"
+                                            if (user.phone.isBlank()) {
+                                                statusMessage = "Cannot send request: ${user.name} hasn't added a phone number yet."
+                                            } else {
+                                                coroutineScope.launch {
+                                                    onSendFriendRequest(user.phone, user.name)
+                                                    statusMessage = "Friend request sent to ${user.name}!"
+                                                }
                                             }
                                         },
-                                        onMessageClick = { onOpenChat(convId) }
+                                        onRespondClick = { selectedTab = 1 },
+                                        onMessageClick = {
+                                            if (conversation != null) {
+                                                onOpenChat(conversation.conversationId)
+                                            } else {
+                                                onOpenChatWithUser(user)
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -408,50 +523,77 @@ fun YagaFriendsScreen(
                 }
 
                 1 -> {
-                    // Friend Requests Page Content
-                    Column(
+                    // Friend Requests Page Content (Strictly separate Incoming vs Sent Outgoing)
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(16.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "Pending Friend Requests (${pendingRequests.size})",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        item {
+                            Text(
+                                text = "Incoming Friend Requests (${incomingRequests.size})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
 
-                        if (pendingRequests.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Outlined.Inbox, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(56.dp))
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text("No pending friend requests", color = TextSecondaryLight, fontSize = 14.sp)
+                        if (incomingRequests.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 28.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Outlined.Inbox, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(48.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text("No incoming friend requests", color = TextSecondaryLight, fontSize = 14.sp)
+                                    }
                                 }
                             }
                         } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(pendingRequests, key = { it.requestId }) { req ->
-                                    FriendRequestCard(
-                                        request = req,
-                                        onAccept = {
-                                            coroutineScope.launch {
-                                                onRespondRequest(req.requestId, "ACCEPTED")
-                                                statusMessage = "Accepted friend request from ${req.senderName}!"
-                                            }
-                                        },
-                                        onDecline = {
-                                            coroutineScope.launch {
-                                                onRespondRequest(req.requestId, "DECLINED")
-                                                statusMessage = "Declined friend request."
-                                            }
+                            items(incomingRequests, key = { it.requestId }) { req ->
+                                FriendRequestCard(
+                                    request = req,
+                                    onAccept = {
+                                        coroutineScope.launch {
+                                            onRespondRequest(req.requestId, "ACCEPTED")
+                                            statusMessage = "Accepted friend request from ${req.senderName}!"
                                         }
-                                    )
-                                }
+                                    },
+                                    onDecline = {
+                                        coroutineScope.launch {
+                                            onRespondRequest(req.requestId, "DECLINED")
+                                            statusMessage = "Declined friend request."
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        if (sentRequests.isNotEmpty()) {
+                            item {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Sent Requests (${sentRequests.size})",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = TextSecondaryLight
+                                )
+                            }
+                            items(sentRequests, key = { it.requestId }) { req ->
+                                SentFriendRequestCard(
+                                    request = req,
+                                    onCancel = {
+                                        coroutineScope.launch {
+                                            onCancelRequest(req.requestId)
+                                            statusMessage = "Cancelled sent friend request."
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -465,14 +607,14 @@ fun YagaFriendsScreen(
                             .padding(16.dp)
                     ) {
                         Text(
-                            text = "My Friends & Connections (${conversations.size})",
+                            text = "My Friends & Connections (${directConversations.size})",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        if (conversations.isEmpty()) {
+                        if (directConversations.isEmpty()) {
                             Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Icon(Icons.Outlined.PeopleOutline, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(56.dp))
@@ -486,7 +628,7 @@ fun YagaFriendsScreen(
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(conversations, key = { it.conversationId }) { conv ->
+                                items(directConversations, key = { it.conversationId }) { conv ->
                                     FriendConnectionCard(
                                         conversation = conv,
                                         onMessageClick = { onOpenChat(conv.conversationId) }
@@ -505,7 +647,9 @@ fun YagaFriendsScreen(
 fun UserSearchResultCard(
     user: UserEntity,
     requestStatus: String?,
+    isOutgoingRequest: Boolean = true,
     onSendRequest: () -> Unit,
+    onRespondClick: (() -> Unit)? = null,
     onMessageClick: (() -> Unit)? = null
 ) {
     Card(
@@ -535,7 +679,12 @@ fun UserSearchResultCard(
                     size = 48.dp,
                     testTag = "friend_avatar_${user.userId}"
                 )
-                if (user.onlinePresence) {
+                val nowServer = com.example.data.SupabaseConfig.currentServerTimeMillis()
+                val isOnline = user.onlinePresence &&
+                    user.lastSeenTimestamp > 0L &&
+                    (nowServer - user.lastSeenTimestamp) < 65_000L &&
+                    (user.lastSeenTimestamp - nowServer) < 300_000L
+                if (isOnline) {
                     Box(
                         modifier = Modifier
                             .size(13.dp)
@@ -562,8 +711,8 @@ fun UserSearchResultCard(
                     Text(user.businessName, fontSize = 12.sp, color = GoldAccent, fontWeight = FontWeight.Medium)
                 }
             }
-            when (requestStatus) {
-                "PENDING" -> {
+            when {
+                requestStatus == "PENDING" && isOutgoingRequest -> {
                     Button(
                         onClick = {},
                         enabled = false,
@@ -579,7 +728,17 @@ fun UserSearchResultCard(
                         Text("Pending", fontSize = 13.sp)
                     }
                 }
-                "ACCEPTED" -> {
+                requestStatus == "PENDING" && !isOutgoingRequest -> {
+                    OutlinedButton(
+                        onClick = { onRespondClick?.invoke() },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("respond_friend_btn_${user.userId}")
+                    ) {
+                        Text("Respond", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                requestStatus == "ACCEPTED" -> {
                     IconButton(
                         onClick = { onMessageClick?.invoke() },
                         modifier = Modifier.testTag("message_friend_btn_${user.userId}")
@@ -590,6 +749,7 @@ fun UserSearchResultCard(
                 else -> {
                     Button(
                         onClick = onSendRequest,
+                        enabled = user.phone.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.testTag("add_friend_btn_${user.userId}")
@@ -599,6 +759,53 @@ fun UserSearchResultCard(
                         Text("Add", fontSize = 13.sp)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun SentFriendRequestCard(
+    request: FriendRequestEntity,
+    onCancel: () -> Unit
+) {
+    val recipientLabel = request.senderAvatar.ifBlank {
+        if (request.recipientPhone.isNotBlank()) "User (${request.recipientPhone.takeLast(4)})" else "Yaga User"
+    }
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sent_request_card_${request.requestId}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            UserAvatar(
+                name = recipientLabel,
+                avatarUrl = "",
+                size = 42.dp,
+                testTag = "sent_request_avatar_${request.requestId}"
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(recipientLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onBackground)
+                Text(request.recipientPhone, fontSize = 12.sp, color = TextSecondaryLight)
+                Text("Awaiting response", fontSize = 11.sp, color = GoldAccent, fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626)),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_sent_request_${request.requestId}")
+            ) {
+                Text("Cancel", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -687,21 +894,64 @@ fun FriendConnectionCard(
                     size = 48.dp,
                     testTag = "friend_conversation_avatar_${conversation.conversationId}"
                 )
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(2.dp)
-                        .clip(CircleShape)
-                        .background(if (conversation.isOnline) OnlineGreen else Color(0xFF9CA3AF))
-                )
+                if (conversation.isOnline) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(OnlineGreen)
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(conversation.participantName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onBackground)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = conversation.participantName,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (conversation.isOnline) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldContainer
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(OnlineGreen)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "ONLINE",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = EmeraldDark
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(conversation.participantPhone.ifBlank { conversation.lastMessage }, fontSize = 13.sp, color = TextSecondaryLight, maxLines = 1)
+                val statusString = if (conversation.isOnline) "Active now" else com.example.util.TimeUtils.formatLastSeenStatus(false, conversation.lastSeenTimestamp)
+                val phonePrefix = if (conversation.participantPhone.isNotBlank()) "${conversation.participantPhone} • " else ""
+                Text(
+                    text = "$phonePrefix$statusString",
+                    fontSize = 12.sp,
+                    color = if (conversation.isOnline) EmeraldPrimary else TextSecondaryLight,
+                    fontWeight = if (conversation.isOnline) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1
+                )
             }
             IconButton(
                 onClick = onMessageClick,

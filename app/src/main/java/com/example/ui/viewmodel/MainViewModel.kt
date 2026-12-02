@@ -1,17 +1,23 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.media.AudioManager
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.SupabaseAuthResult
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.*
 import com.example.data.repository.YagaRepository
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val settingsStore = com.example.data.local.AppSettingsStore(application)
     private val repository = YagaRepository(AppDatabase.getDatabase(application))
+    private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     val currentUser = repository.currentUser.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), null
@@ -23,11 +29,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val conversations = repository.conversations.map { list ->
         list.distinctBy { conv ->
-            if (conv.isGroup) {
+            if (conv.isGroup ||
+                conv.conversationId.startsWith("shop_inquiry_") ||
+                conv.conversationId.startsWith("conv_order_")
+            ) {
                 conv.conversationId
             } else {
                 val normPhone = conv.participantPhone.filter { it.isDigit() }.takeLast(8)
-                if (normPhone.isNotEmpty()) normPhone else conv.participantId
+                if (normPhone.isNotEmpty()) "dm_$normPhone" else "dm_${conv.participantId}"
             }
         }
     }.stateIn(
@@ -45,6 +54,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val callLogs = repository.callLogs.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    val negotiations = repository.allNegotiations.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+
+    private var isAppInForeground: Boolean = true
+
+    fun setAppInForeground(inForeground: Boolean) {
+        isAppInForeground = inForeground
+        viewModelScope.launch(Dispatchers.IO) {
+            val currUser = repository.getCurrentUserDirect() ?: return@launch
+            if (!inForeground) {
+                // Instantly age user presence so other clients immediately see offline instead of waiting for timeout
+                repository.sendPresencePing(false)
+                val agedServerTime = com.example.data.SupabaseConfig.currentServerTimeMillis() - 120_000L
+                repository.syncUserToSupabase(currUser.copy(lastSeenTimestamp = agedServerTime), forceRetry = true)
+            } else {
+                com.example.data.SupabaseConfig.resetBackoff()
+                if (!com.example.data.SupabaseConfig.refreshToken.isNullOrBlank() &&
+                    com.example.data.SupabaseConfig.isAccessTokenExpiredOrExpiringSoon()
+                ) {
+                    repository.refreshSessionIfNeeded()
+                }
+                repository.reconnectRealtimeIfNeeded()
+                if (currUser.onlinePresence) {
+                    val nowServer = com.example.data.SupabaseConfig.currentServerTimeMillis()
+                    repository.syncUserToSupabase(currUser.copy(lastSeenTimestamp = nowServer), forceRetry = true)
+                    repository.sendPresencePing(true)
+                }
+                repository.syncPresenceOfConversations(forceRetry = true)
+                repository.syncPendingMessages()
+                repository.syncAllMessages()
+            }
+        }
+    }
 
     private val _showCallLogsPage = MutableStateFlow(false)
     val showCallLogsPage: StateFlow<Boolean> = _showCallLogsPage.asStateFlow()
@@ -54,6 +97,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleCreateGroupDialog(show: Boolean) {
         _showCreateGroupDialog.value = show
+    }
+
+    private val _showYagaAiScreen = MutableStateFlow(false)
+    val showYagaAiScreen: StateFlow<Boolean> = _showYagaAiScreen.asStateFlow()
+
+    fun toggleYagaAiScreen(show: Boolean) {
+        _showYagaAiScreen.value = show
     }
 
     fun createGroupConversation(
@@ -99,8 +149,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var callTimerJob: kotlinx.coroutines.Job? = null
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!com.example.data.SupabaseConfig.refreshToken.isNullOrBlank() &&
+                (com.example.data.SupabaseConfig.accessToken.isNullOrBlank() ||
+                    com.example.data.SupabaseConfig.isAccessTokenExpiredOrExpiringSoon())
+            ) {
+                repository.refreshSessionIfNeeded()
+            }
+        }
+        repository.startGlobalRealtimeSync()
         viewModelScope.launch {
             repository.incomingCallSignals.collect { signal ->
+                android.util.Log.d("MainViewModel", "Received Call Signal: $signal")
                 when (signal) {
                     is com.example.data.repository.CallSignal.Invite -> {
                         if (_activeCall.value == null) {
@@ -128,6 +188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     is com.example.data.repository.CallSignal.Reject -> {
                         val current = _activeCall.value
                         if (current != null && current.callId == signal.callId) {
+                            setCallAudioMode(false)
                             _activeCall.value = null
                             callTimerJob?.cancel()
                             mediaManager.stopRecording()
@@ -137,6 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     is com.example.data.repository.CallSignal.End -> {
                         val current = _activeCall.value
                         if (current != null && current.callId == signal.callId) {
+                            setCallAudioMode(false)
                             _activeCall.value = null
                             callTimerJob?.cancel()
                             mediaManager.stopRecording()
@@ -171,22 +233,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val isProcessingVideoFrame = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile
+    private var lastVideoFrameSentAtMs: Long = 0L
+
     fun sendVideoFrame(imageProxy: androidx.camera.core.ImageProxy) {
         val active = _activeCall.value
         if (active == null || active.durationSeconds < 0) {
             imageProxy.close()
             return
         }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastVideoFrameSentAtMs < 66L || !isProcessingVideoFrame.compareAndSet(false, true)) {
+            imageProxy.close()
+            return
+        }
+        lastVideoFrameSentAtMs = now
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-            val base64Frame = mediaManager.processCameraFrame(imageProxy)
-            if (base64Frame != null) {
-                repository.sendCallSignal(
-                    callId = active.callId,
-                    eventType = "video_frame",
-                    extraData = org.json.JSONObject().apply {
-                        put("frame", base64Frame)
-                    }
-                )
+            try {
+                val base64Frame = mediaManager.processCameraFrame(imageProxy)
+                if (base64Frame != null && _activeCall.value?.callId == active.callId) {
+                    repository.sendCallSignal(
+                        callId = active.callId,
+                        eventType = "video_frame",
+                        extraData = org.json.JSONObject().apply {
+                            put("frame", base64Frame)
+                        }
+                    )
+                }
+            } finally {
+                isProcessingVideoFrame.set(false)
             }
         }
     }
@@ -196,6 +272,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startCall(participantName: String, participantPhone: String, isVideo: Boolean) {
+        if (!com.example.util.NetworkAndCacheHelper.isNetworkConnected(getApplication())) {
+            android.widget.Toast.makeText(getApplication(), "No internet connection available. Cannot place call.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+
         val callId = java.util.UUID.randomUUID().toString()
         val newCall = CallLogEntity(
             callId = callId,
@@ -208,6 +289,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             direction = "OUTGOING"
         )
         _activeCall.value = newCall
+        setCallAudioMode(true)
 
         repository.sendCallSignal(
             callId = callId,
@@ -264,6 +346,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun acceptIncomingCall() {
         val currentCall = _activeCall.value ?: return
         repository.sendCallSignal(currentCall.callId, "call_accept")
+        setCallAudioMode(true)
         connectRealtimeCall(currentCall)
     }
 
@@ -271,6 +354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentCall = _activeCall.value
         callTimerJob?.cancel()
         callTimerJob = null
+        setCallAudioMode(false)
         if (currentCall != null) {
             repository.sendCallSignal(currentCall.callId, "call_end")
             viewModelScope.launch {
@@ -288,9 +372,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         remoteVideoFrame.value = null
     }
 
+    private fun setCallAudioMode(active: Boolean) {
+        try {
+            if (active) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                audioManager.isSpeakerphoneOn = true
+            } else {
+                audioManager.mode = AudioManager.MODE_NORMAL
+                audioManager.isSpeakerphoneOn = false
+            }
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         mediaManager.release()
+        repository.stopRealtimeSync()
     }
 
     fun clearCallLogs() {
@@ -324,6 +423,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showCreateProductDialog = MutableStateFlow(false)
     val showCreateProductDialog: StateFlow<Boolean> = _showCreateProductDialog.asStateFlow()
 
+    private val _editingProduct = MutableStateFlow<ProductEntity?>(null)
+    val editingProduct: StateFlow<ProductEntity?> = _editingProduct.asStateFlow()
+
     private val _showCreateStoryDialog = MutableStateFlow(false)
     val showCreateStoryDialog: StateFlow<Boolean> = _showCreateStoryDialog.asStateFlow()
 
@@ -353,6 +455,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeOrder: StateFlow<OrderEntity?> = _activeOrder.asStateFlow()
 
     private val _showEditProfileDialog = MutableStateFlow(false)
+    private val _showInquiriesInbox = MutableStateFlow(false)
+    val showInquiriesInbox: StateFlow<Boolean> = _showInquiriesInbox.asStateFlow()
+    fun toggleInquiriesInbox(show: Boolean) { _showInquiriesInbox.value = show }
+
     val showEditProfileDialog: StateFlow<Boolean> = _showEditProfileDialog.asStateFlow()
 
     private val _profileSyncStatus = MutableStateFlow<String?>(null) // "SYNCING", "SUCCESS", "ERROR"
@@ -369,30 +475,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _profileSyncStatus.value = null
     }
 
-    // Preferences
-    private val _themeMode = MutableStateFlow("LIGHT") // "LIGHT", "DARK", "SYSTEM"
+    // Persistent Preferences loaded synchronously from AppSettingsStore
+    private val _themeMode = MutableStateFlow(settingsStore.themeMode) // "LIGHT", "DARK", "SYSTEM"
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
-    private val _currency = MutableStateFlow("BIF")
+    private val _currency = MutableStateFlow(settingsStore.currency)
     val currency: StateFlow<String> = _currency.asStateFlow()
 
-    private val _language = MutableStateFlow("English")
+    private val _language = MutableStateFlow(settingsStore.language)
     val language: StateFlow<String> = _language.asStateFlow()
 
-    private val _region = MutableStateFlow("Bujumbura")
+    private val _region = MutableStateFlow(settingsStore.region)
     val region: StateFlow<String> = _region.asStateFlow()
 
-    private val _notificationsEnabled = MutableStateFlow(true)
+    private val _notificationsEnabled = MutableStateFlow(settingsStore.notificationsEnabled)
     val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
 
-    private val _chatAlerts = MutableStateFlow(true)
+    private val _chatAlerts = MutableStateFlow(settingsStore.chatAlerts)
     val chatAlerts: StateFlow<Boolean> = _chatAlerts.asStateFlow()
 
-    private val _marketAlerts = MutableStateFlow(true)
+    private val _marketAlerts = MutableStateFlow(settingsStore.marketAlerts)
     val marketAlerts: StateFlow<Boolean> = _marketAlerts.asStateFlow()
 
-    private val _mediaAutoDownload = MutableStateFlow("Wi-Fi Only")
+    private val _mediaAutoDownload = MutableStateFlow(settingsStore.mediaAutoDownload)
     val mediaAutoDownload: StateFlow<String> = _mediaAutoDownload.asStateFlow()
+
+    private val _autoBackupWifiOnly = MutableStateFlow(settingsStore.autoBackupWifiOnly)
+    val autoBackupWifiOnly: StateFlow<Boolean> = _autoBackupWifiOnly.asStateFlow()
+
+    private val _appCacheSizeBytes = MutableStateFlow(
+        com.example.util.NetworkAndCacheHelper.getAppCacheSizeBytes(application)
+    )
+    val appCacheSizeBytes: StateFlow<Long> = _appCacheSizeBytes.asStateFlow()
 
     // Filters & Search
     private val _searchQuery = MutableStateFlow("")
@@ -406,47 +520,107 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.example.util.NotificationHelper.chatAlertsEnabled = _chatAlerts.value
         com.example.util.NotificationHelper.marketAlertsEnabled = _marketAlerts.value
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val user = repository.getCurrentUserDirect()
-            if (user != null && user.isOnboarded && !user.email.isNullOrBlank() && !user.name.isNullOrBlank() && !user.phone.isNullOrBlank()) {
-                _onboardingStep.value = 6
+            if (user != null && user.isOnboarded && !user.email.isNullOrBlank() && !user.name.isNullOrBlank()) {
+                _onboardingStep.value = 5
             } else if (user != null && !user.email.isNullOrBlank() && !user.isOnboarded) {
                 _onboardingStep.value = 2 // Continue onboarding for authenticated user
             } else {
                 _onboardingStep.value = 0 // Force Welcome & Email Authentication screen
             }
 
-            // Immediately fetch products from Supabase
+            // Immediately fetch products and sync last message states
             try {
                 repository.fetchProductsAndSync()
+                repository.syncLastMessageStateForConversations()
+                if (user != null && user.isOnboarded) {
+                    repository.syncNegotiationsFromRemote()
+                }
             } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "Error initial product fetch: ${e.message}")
+                com.example.data.SupabaseConfig.logErrorOrNetworkWarning("MainViewModel", "initial product fetch", e)
             }
 
-            // Start a global background polling loop for friend requests and online presence status
-            while (true) {
-                try {
-                    val currUser = repository.getCurrentUserDirect()
-                    val myPhone = currUser?.phone
-                    if (!myPhone.isNullOrBlank()) {
-                        repository.syncFriendRequests(myPhone)
-                        repository.syncUserToSupabase(currUser.copy(onlinePresence = true))
-                        repository.syncPresenceOfConversations()
-                        repository.syncConversationParticipantNames()
-                        repository.syncAllMessages()
-                        repository.fetchProductsAndSync()
+            // Loop 1: Dedicated Presence Heartbeat & Peer Presence Sync (every 10s, unblocked by heavy marketplace/chat requests)
+            launch(Dispatchers.IO) {
+                while (true) {
+                    try {
+                        val currUser = if (_onboardingStep.value >= 5) repository.getCurrentUserDirect() else null
+                        if (currUser != null && currUser.isOnboarded) {
+                            if (isAppInForeground && currUser.onlinePresence) {
+                                val nowServer = com.example.data.SupabaseConfig.currentServerTimeMillis()
+                                repository.syncUserToSupabase(currUser.copy(lastSeenTimestamp = nowServer))
+                                repository.sendPresencePing(true)
+                            } else if (!currUser.onlinePresence) {
+                                repository.syncUserToSupabase(currUser.copy(lastSeenTimestamp = 0L))
+                            }
+                            repository.syncPresenceOfConversations()
+                        }
+                    } catch (e: Exception) {
+                        com.example.data.SupabaseConfig.logErrorOrNetworkWarning("MainViewModel", "presence polling", e)
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("MainViewModel", "Error in global background polling: ${e.message}")
+                    delay(10_000L)
                 }
-                kotlinx.coroutines.delay(7000)
+            }
+
+            // Loop 2: Dedicated Chat Messages & Friend Requests Sync (every 6s)
+            launch(Dispatchers.IO) {
+                while (true) {
+                    try {
+                        val currUser = if (_onboardingStep.value >= 5) repository.getCurrentUserDirect() else null
+                        if (currUser != null && currUser.isOnboarded) {
+                            if (!com.example.data.SupabaseConfig.refreshToken.isNullOrBlank() &&
+                                com.example.data.SupabaseConfig.isAccessTokenExpiredOrExpiringSoon()
+                            ) {
+                                repository.refreshSessionIfNeeded()
+                            }
+                            repository.syncPendingMessages()
+                            repository.syncAllMessages()
+                            val myPhone = currUser.phone
+                            if (!myPhone.isNullOrBlank()) {
+                                repository.syncFriendRequests(myPhone)
+                            }
+                            repository.syncConversationParticipantNames()
+                        }
+                    } catch (e: Exception) {
+                        com.example.data.SupabaseConfig.logErrorOrNetworkWarning("MainViewModel", "chat & friend polling", e)
+                    }
+                    delay(6_000L)
+                }
+            }
+
+            // Loop 3: Marketplace, Negotiations, Orders & 24h Cloud Backup (every 20s)
+            launch(Dispatchers.IO) {
+                while (true) {
+                    try {
+                        val currUser = if (_onboardingStep.value >= 5) repository.getCurrentUserDirect() else null
+                        if (currUser != null && currUser.isOnboarded) {
+                            repository.fetchProductsAndSync()
+                            repository.syncNegotiationsFromRemote()
+                            repository.fetchSellerOrdersAndSync(currUser.userId)
+                            repository.fetchBuyerOrdersAndSync(currUser.userId)
+
+                            // Auto-backup on Wi-Fi once every 24h when enabled
+                            if (_autoBackupWifiOnly.value &&
+                                !_isBackingUp.value &&
+                                com.example.util.NetworkAndCacheHelper.isOnWifiOrUnmetered(getApplication()) &&
+                                (System.currentTimeMillis() - currUser.lastBackupTime) > 24 * 60 * 60 * 1000L
+                            ) {
+                                repository.backupChatHistoryToCloud()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        com.example.data.SupabaseConfig.logErrorOrNetworkWarning("MainViewModel", "marketplace & orders polling", e)
+                    }
+                    delay(20_000L)
+                }
             }
         }
     }
 
     // Onboarding Actions
     fun nextOnboardingStep() {
-        if (_onboardingStep.value < 5) {
+        if (_onboardingStep.value < 4) {
             _onboardingStep.value += 1
         } else {
             completeOnboarding()
@@ -459,12 +633,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun completeOnboarding() {
         viewModelScope.launch {
-            currentUser.value?.let { user ->
-                val updatedUser = user.copy(isOnboarded = true)
-                repository.syncUserToSupabase(updatedUser)
+            val user = repository.getCurrentUserDirect() ?: currentUser.value
+            user?.let {
+                val updatedUser = it.copy(isOnboarded = true)
                 repository.saveUser(updatedUser)
             }
-            _onboardingStep.value = 6
+            _onboardingStep.value = 5
         }
     }
 
@@ -475,56 +649,151 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (status: String) -> Unit
     ) {
         viewModelScope.launch {
+            val normalizedEmail = email.trim().lowercase()
+            val trimmedPassword = password.trim()
+            val defaultName = normalizedEmail
+                .substringBefore("@")
+                .replace(".", " ")
+                .replaceFirstChar { it.uppercase() }
+                .ifBlank { "Yaga User" }
+
             if (!isSignUp) {
-                // Sign In mode
-                val authId = repository.signInWithSupabaseAuth(email, password)
-                val existingUser = repository.fetchAndSyncUserFromSupabase(email)
-                if (existingUser != null || authId != null) {
-                    val defaultName = email.substringBefore("@").replace(".", " ").replaceFirstChar { it.uppercase() }
-                    val userToUse = if (existingUser != null) {
-                        existingUser.copy(
-                            name = if (!existingUser.name.isNullOrBlank() && existingUser.name != "User") existingUser.name else defaultName,
-                            isOnboarded = true
-                        )
-                    } else {
-                        UserEntity(
-                            userId = authId ?: ("usr_" + System.currentTimeMillis()),
-                            name = defaultName,
-                            email = email,
-                            isOnboarded = true
-                        )
+                when (val authResult = repository.signInWithSupabaseAuth(normalizedEmail, trimmedPassword)) {
+                    is SupabaseAuthResult.Success -> {
+                        val remoteProfile = repository.fetchUserByEmailFromSupabase(normalizedEmail)
+                        val resolvedUserId = if (remoteProfile != null &&
+                            remoteProfile.userId.isNotBlank() &&
+                            !remoteProfile.userId.startsWith("usr_")
+                        ) {
+                            remoteProfile.userId
+                        } else {
+                            authResult.userId
+                        }
+
+                        val userToUse = if (remoteProfile != null) {
+                            val resolvedName = if (remoteProfile.name.isNotBlank() && remoteProfile.name != "User") {
+                                remoteProfile.name
+                            } else {
+                                defaultName
+                            }
+                            remoteProfile.copy(
+                                userId = resolvedUserId,
+                                name = resolvedName,
+                                email = normalizedEmail,
+                                isOnboarded = true
+                            )
+                        } else {
+                            UserEntity(
+                                userId = authResult.userId,
+                                name = defaultName,
+                                email = normalizedEmail,
+                                phone = "",
+                                isOnboarded = true
+                            )
+                        }
+
+                        repository.saveUser(userToUse, isNewLogin = true)
+                        _onboardingStep.value = 6
+                        onResult("LOGGED_IN")
                     }
 
-                    repository.saveUser(userToUse, isNewLogin = true)
-                    _onboardingStep.value = 5 // Skip AccountType and ProfileSetup to AccountReadyScreen
-                    onResult("LOGGED_IN")
-                } else {
-                    onResult("USER_NOT_FOUND")
+                    is SupabaseAuthResult.InvalidCredentials -> {
+                        val existingUser = repository.fetchUserByEmailFromSupabase(normalizedEmail)
+                        if (existingUser == null) {
+                            onResult("USER_NOT_FOUND")
+                        } else {
+                            onResult("INVALID_CREDENTIALS")
+                        }
+                    }
+
+                    is SupabaseAuthResult.EmailNotConfirmed -> {
+                        onResult("EMAIL_NOT_CONFIRMED")
+                    }
+
+                    is SupabaseAuthResult.WeakPassword -> {
+                        onResult("ERROR:${authResult.message}")
+                    }
+
+                    is SupabaseAuthResult.InvalidEmail -> {
+                        onResult("ERROR:${authResult.message}")
+                    }
+
+                    is SupabaseAuthResult.NetworkError -> {
+                        onResult("ERROR:${authResult.message}")
+                    }
+
+                    is SupabaseAuthResult.Failure -> {
+                        onResult("ERROR:${authResult.message}")
+                    }
+
+                    SupabaseAuthResult.UserAlreadyExists,
+                    is SupabaseAuthResult.EmailConfirmationRequired -> {
+                        onResult("ERROR:Authentication failed. Please try again.")
+                    }
                 }
             } else {
-                // Create Account mode
-                val existingUser = repository.fetchAndSyncUserFromSupabase(email)
+                // Create Account mode (read-only existence check — never overwrites current Room user)
+                val existingUser = repository.fetchUserByEmailFromSupabase(normalizedEmail)
                 if (existingUser != null) {
                     onResult("USER_ALREADY_EXISTS")
-                } else {
-                    val defaultName = email.substringBefore("@").replace(".", " ").replaceFirstChar { it.uppercase() }
-                    // Sign up user in Supabase Auth with metadata (full name, email, phone)
-                    val authId = repository.signUpWithSupabaseAuth(email, password, name = defaultName, phone = "")
-                    val newUserId = if (!authId.isNullOrBlank()) authId else ("usr_" + java.util.UUID.randomUUID().toString().take(12))
+                    return@launch
+                }
 
-                    val newUser = UserEntity(
-                        userId = newUserId,
-                        name = defaultName,
-                        email = email,
-                        phone = "",
-                        isOnboarded = false
-                    )
+                when (val authResult = repository.signUpWithSupabaseAuth(
+                    email = normalizedEmail,
+                    pass = trimmedPassword,
+                    name = defaultName,
+                    phone = ""
+                )) {
+                    is SupabaseAuthResult.Success -> {
+                        val newUser = UserEntity(
+                            userId = authResult.userId,
+                            name = defaultName,
+                            email = normalizedEmail,
+                            phone = "",
+                            isOnboarded = false
+                        )
+                        repository.saveUser(newUser, isNewLogin = true)
+                        _onboardingStep.value = 2
+                        onResult("PROCEED_TO_SETUP")
+                    }
 
-                    // Clear previous session and save new user entity locally + explicitly write metadata to Supabase 'users' table immediately
-                    repository.saveUser(newUser, isNewLogin = true)
+                    is SupabaseAuthResult.EmailConfirmationRequired -> {
+                        val newUser = UserEntity(
+                            userId = authResult.userId,
+                            name = defaultName,
+                            email = normalizedEmail,
+                            phone = "",
+                            isOnboarded = false
+                        )
+                        repository.saveUser(newUser, isNewLogin = true)
+                        onResult("EMAIL_CONFIRMATION_REQUIRED")
+                    }
 
-                    _onboardingStep.value = 2 // Proceed to Account Type & Profile Setup
-                    onResult("PROCEED_TO_SETUP")
+                    SupabaseAuthResult.UserAlreadyExists -> {
+                        onResult("USER_ALREADY_EXISTS")
+                    }
+
+                    is SupabaseAuthResult.WeakPassword -> {
+                        onResult("ERROR:${authResult.message}")
+                    }
+
+                    is SupabaseAuthResult.InvalidEmail -> {
+                        onResult("ERROR:${authResult.message}")
+                    }
+
+                    is SupabaseAuthResult.NetworkError -> {
+                        onResult("ERROR:${authResult.message}")
+                    }
+
+                    is SupabaseAuthResult.Failure -> {
+                        onResult("ERROR:${authResult.message}")
+                    }
+
+                    SupabaseAuthResult.InvalidCredentials,
+                    SupabaseAuthResult.EmailNotConfirmed -> {
+                        onResult("ERROR:Could not create account. Please try again.")
+                    }
                 }
             }
         }
@@ -592,40 +861,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         bio: String,
         avatarUrl: String,
         imageBytes: ByteArray?,
-        businessName: String,
-        businessCategory: String,
-        businessAddress: String,
-        businessHours: String,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
-            _profileSetupError.value = "CHECKING"
-            val curr = repository.getCurrentUserDirect()
-            val userId = curr?.userId ?: ""
+            val trimmedName = name.trim()
+            val trimmedPhone = phone.trim()
+            val trimmedLocation = location.trim()
 
-            // Check phone duplicate
-            if (phone.isNotBlank()) {
-                val existingPhoneUser = repository.fetchUserByPhoneFromSupabase(phone)
-                if (existingPhoneUser != null && existingPhoneUser.userId != userId) {
-                    _profileSetupError.value = "ERROR_PHONE_EXISTS"
-                    return@launch
-                }
+            if (trimmedName.length < 2) {
+                _profileSetupError.value = "ERROR_INVALID_NAME"
+                return@launch
+            }
+            if (trimmedPhone.filter { it.isDigit() }.length < 8) {
+                _profileSetupError.value = "ERROR_INVALID_PHONE"
+                return@launch
             }
 
-            // Check email duplicate
-            val emailToCheck = curr?.email ?: ""
+            val curr = repository.getCurrentUserDirect()
+            if (curr == null) {
+                _profileSetupError.value = "ERROR_NO_SESSION"
+                return@launch
+            }
+
+            _profileSetupError.value = "CHECKING"
+            val userId = curr.userId
+            val emailToCheck = curr.email.trim().lowercase()
+
+            // Check phone duplicate across other accounts
+            val existingPhoneUser = repository.fetchUserByPhoneFromSupabase(trimmedPhone)
+            if (existingPhoneUser != null &&
+                existingPhoneUser.userId != userId &&
+                !existingPhoneUser.email.equals(emailToCheck, ignoreCase = true)
+            ) {
+                _profileSetupError.value = "ERROR_PHONE_EXISTS"
+                return@launch
+            }
+
+            // Check email duplicate across other userIds (never block own email)
             if (emailToCheck.isNotBlank()) {
                 val existingEmailUser = repository.fetchUserByEmailFromSupabase(emailToCheck)
-                if (existingEmailUser != null && existingEmailUser.userId != userId) {
+                if (existingEmailUser != null &&
+                    existingEmailUser.userId != userId &&
+                    !existingEmailUser.email.equals(emailToCheck, ignoreCase = true)
+                ) {
                     _profileSetupError.value = "ERROR_EMAIL_EXISTS"
                     return@launch
                 }
             }
 
-            // No duplicates!
-            _profileSetupError.value = null
-            
-            var finalAvatarUrl = if (!avatarUrl.isNullOrBlank()) avatarUrl else (curr?.avatarUrl ?: "")
+            var finalAvatarUrl = if (avatarUrl.isNotBlank()) avatarUrl else curr.avatarUrl
             if (imageBytes != null && imageBytes.isNotEmpty() && userId.isNotBlank()) {
                 val uploadedUrl = repository.uploadUserAvatarToSupabase(userId, imageBytes)
                 if (!uploadedUrl.isNullOrBlank()) {
@@ -633,20 +917,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            if (curr != null) {
-                val updated = curr.copy(
-                    name = if (name.isNotBlank()) name else curr.name,
-                    phone = phone,
-                    location = if (location.isNotBlank()) location else curr.location,
-                    bio = if (bio.isNotBlank()) bio else curr.bio,
-                    avatarUrl = finalAvatarUrl,
-                    businessName = businessName,
-                    businessCategory = businessCategory,
-                    businessAddress = businessAddress,
-                    businessHours = businessHours
-                )
-                repository.saveUser(updated)
-            }
+            val updated = curr.copy(
+                name = trimmedName,
+                phone = trimmedPhone,
+                email = emailToCheck.ifBlank { curr.email },
+                location = trimmedLocation.ifBlank { curr.location.ifBlank { "Bujumbura, Burundi" } },
+                bio = bio.trim().ifBlank { curr.bio },
+                avatarUrl = finalAvatarUrl
+            )
+            repository.saveUser(updated)
+            _profileSetupError.value = null
             onSuccess()
         }
     }
@@ -658,8 +938,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _currentTab.value = tabIndex
         }
         _activeConversationId.value = null
+        repository.activeConversationId = null
         _selectedProduct.value = null
-        repository.stopRealtimeSync()
+        repository.stopRealtimePolling()
         if (tabIndex == 0) {
             viewModelScope.launch {
                 try {
@@ -667,6 +948,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (e: Exception) {
                     // Ignore
                 }
+            }
+        }
+    }
+
+    fun handleDeepLinkIntent(intent: android.content.Intent?) {
+        if (intent == null) return
+        val targetScreen = intent.getStringExtra(com.example.util.NotificationHelper.EXTRA_TARGET_SCREEN) ?: return
+        val conversationId = intent.getStringExtra(com.example.util.NotificationHelper.EXTRA_CONVERSATION_ID)
+        val productId = intent.getStringExtra(com.example.util.NotificationHelper.EXTRA_PRODUCT_ID)
+        val orderId = intent.getStringExtra(com.example.util.NotificationHelper.EXTRA_ORDER_ID)
+
+        when (targetScreen) {
+            "CHAT" -> {
+                selectTab(0)
+                if (!conversationId.isNullOrEmpty()) {
+                    openConversation(conversationId)
+                }
+            }
+            "MARKETPLACE" -> {
+                selectTab(1)
+                if (!productId.isNullOrEmpty()) {
+                    val prod = products.value.find { it.productId == productId }
+                    if (prod != null) {
+                        openProductDetail(prod)
+                    } else {
+                        viewModelScope.launch {
+                            delay(400)
+                            val retryProd = products.value.find { it.productId == productId }
+                            if (retryProd != null) openProductDetail(retryProd)
+                        }
+                    }
+                }
+            }
+            "ORDER" -> {
+                selectTab(1)
+                toggleMyOrders(true)
+                if (!orderId.isNullOrEmpty()) {
+                    val ord = orders.value.find { it.orderId == orderId }
+                    if (ord != null) {
+                        toggleOrderTracking(true, ord)
+                    }
+                }
+            }
+            "FRIENDS" -> {
+                selectTab(0)
+                toggleYagaFriendsPage(true)
             }
         }
     }
@@ -694,6 +1021,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toggleCreateGroupDialog(false)
             return true
         }
+        if (showYagaAiScreen.value) {
+            toggleYagaAiScreen(false)
+            return true
+        }
         if (showFriendRequestsDialog.value) {
             toggleFriendRequestsDialog(false)
             return true
@@ -717,6 +1048,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (selectedProduct.value != null) {
             closeProductDetail()
+            return true
+        }
+        if (showInquiriesInbox.value) {
+            toggleInquiriesInbox(false)
+            return true
+        }
+        if (editingProduct.value != null) {
+            setEditingProduct(null)
             return true
         }
         if (showSettingsScreen.value) {
@@ -753,6 +1092,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Chat actions
     fun openConversation(id: String) {
         _activeConversationId.value = id
+        repository.activeConversationId = id
+        repository.startRealtimeSyncForConversation(id)
         viewModelScope.launch {
             repository.markConversationRead(id)
             try {
@@ -763,9 +1104,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun markConversationRead(id: String) {
+        viewModelScope.launch {
+            repository.markConversationRead(id)
+        }
+    }
+
+    fun openChatWithUser(user: UserEntity) {
+        viewModelScope.launch {
+            val convId = repository.openOrCreateDirectConversation(user)
+            _showYagaFriendsPage.value = false
+            _currentTab.value = 0
+            openConversation(convId)
+        }
+    }
+
+    fun openOrderBuyerChat(order: OrderEntity) {
+        viewModelScope.launch {
+            val existing = conversations.value.firstOrNull { conv ->
+                conv.conversationId == "conv_order_${order.productId}_${order.buyerId}" ||
+                    conv.conversationId == "shop_inquiry_${order.productId}_${order.buyerId}" ||
+                    conv.conversationId.contains(order.orderId)
+            }
+            val targetConvId = existing?.conversationId
+                ?: "conv_order_${order.productId}_${order.buyerId}".also { newId ->
+                    repository.ensureConversationExists(
+                        conversationId = newId,
+                        participantId = order.buyerId,
+                        participantName = order.buyerName.ifBlank { "Buyer" },
+                        participantPhone = order.buyerPhone,
+                        initialPreview = "Order: ${order.quantity}x ${order.productTitle}"
+                    )
+                }
+            _showSellerDashboard.value = false
+            _currentTab.value = 0
+            openConversation(targetConvId)
+        }
+    }
+
     fun closeConversation() {
         _activeConversationId.value = null
-        repository.stopRealtimeSync()
+        repository.activeConversationId = null
+        repository.stopRealtimePolling()
+    }
+
+    fun refreshPresence() {
+        viewModelScope.launch {
+            try {
+                repository.syncPresenceOfConversations()
+            } catch (e: Exception) {
+                // Ignore
+            }
+        }
     }
 
     fun getMessagesForConversation(conversationId: String): Flow<List<MessageEntity>> {
@@ -803,28 +1193,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearChat(conversationId: String) {
+        viewModelScope.launch {
+            repository.clearChatForConversation(conversationId)
+        }
+    }
+
     fun sendTypingStatus(conversationId: String, isTyping: Boolean) {
         repository.sendTypingStatus(conversationId, isTyping)
     }
 
+    private val isLoggingOut = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun resetAllUiAndNavigationState() {
+        callTimerJob?.cancel()
+        callTimerJob = null
+        setCallAudioMode(false)
+        _activeCall.value = null
+        mediaManager.stopRecording()
+        remoteVideoFrame.value = null
+
+        _profileSetupError.value = null
+        _profileSyncStatus.value = null
+        _backupStatusMessage.value = null
+        _isBackingUp.value = false
+        _isRestoring.value = false
+
+        _activeConversationId.value = null
+        _selectedProduct.value = null
+        _cartItems.value = emptyList()
+        _selectedStory.value = null
+        _editingProduct.value = null
+        _activeOrder.value = null
+
+        _showCreateProductDialog.value = false
+        _showCreateStoryDialog.value = false
+        _showCreateGroupDialog.value = false
+        _showYagaAiScreen.value = false
+        _showFriendRequestsDialog.value = false
+        _showAddFriendDialog.value = false
+        _showYagaFriendsPage.value = false
+        _showCallLogsPage.value = false
+        _showSettingsScreen.value = false
+        _showSellerDashboard.value = false
+        _showMyOrders.value = false
+        _showOrderTrackingScreen.value = false
+        _showEditProfileDialog.value = false
+        _showInquiriesInbox.value = false
+
+        _searchQuery.value = ""
+        _selectedCategory.value = "ALL"
+        _currentTab.value = 0
+        tabHistory.clear()
+        _onboardingStep.value = 0
+    }
+
     fun logoutAndReset() {
+        if (!isLoggingOut.compareAndSet(false, true)) return
         viewModelScope.launch {
-            repository.logoutUser()
-            _onboardingStep.value = 0
-            _showSettingsScreen.value = false
+            try {
+                callTimerJob?.cancel()
+                callTimerJob = null
+                setCallAudioMode(false)
+                _activeCall.value = null
+                mediaManager.stopRecording()
+                remoteVideoFrame.value = null
+                repository.logoutUser()
+                resetAllUiAndNavigationState()
+            } finally {
+                isLoggingOut.set(false)
+            }
         }
     }
 
     fun deleteAccount() {
+        if (!isLoggingOut.compareAndSet(false, true)) return
         viewModelScope.launch {
-            val user = repository.getCurrentUserDirect()
-            if (user != null) {
-                repository.deleteAccountCompletely(user.userId)
-            } else {
-                repository.logoutUser()
+            try {
+                callTimerJob?.cancel()
+                callTimerJob = null
+                setCallAudioMode(false)
+                _activeCall.value = null
+                mediaManager.stopRecording()
+                remoteVideoFrame.value = null
+
+                val user = repository.getCurrentUserDirect()
+                if (user != null) {
+                    repository.deleteAccountCompletely(user.userId)
+                } else {
+                    repository.logoutUser()
+                }
+                settingsStore.clearAll()
+                _themeMode.value = settingsStore.themeMode
+                _currency.value = settingsStore.currency
+                _language.value = settingsStore.language
+                _region.value = settingsStore.region
+                _notificationsEnabled.value = settingsStore.notificationsEnabled
+                _chatAlerts.value = settingsStore.chatAlerts
+                _marketAlerts.value = settingsStore.marketAlerts
+                _mediaAutoDownload.value = settingsStore.mediaAutoDownload
+                _autoBackupWifiOnly.value = settingsStore.autoBackupWifiOnly
+                com.example.util.NotificationHelper.isEnabled = _notificationsEnabled.value
+                com.example.util.NotificationHelper.chatAlertsEnabled = _chatAlerts.value
+                com.example.util.NotificationHelper.marketAlertsEnabled = _marketAlerts.value
+                resetAllUiAndNavigationState()
+            } finally {
+                isLoggingOut.set(false)
             }
-            _onboardingStep.value = 0
-            _showSettingsScreen.value = false
         }
     }
 
@@ -851,8 +1326,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendFriendRequest(phone: String, name: String) {
         viewModelScope.launch {
-            repository.sendFriendRequest(phone, name)
-            _showAddFriendDialog.value = false
+            val sent = repository.sendFriendRequest(phone, name)
+            if (sent) {
+                _showAddFriendDialog.value = false
+            }
+        }
+    }
+
+    fun cancelSentFriendRequest(requestId: String) {
+        viewModelScope.launch {
+            repository.cancelSentFriendRequest(requestId)
+        }
+    }
+
+    fun updateChatWallpaper(color: String, pattern: String) {
+        viewModelScope.launch {
+            repository.updateChatWallpaper(color, pattern)
         }
     }
 
@@ -886,15 +1375,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addToCart(product: ProductEntity, quantity: Int = 1) {
+        if (!product.isAvailable || product.stockCount <= 0) return
         val current = _cartItems.value.toMutableList()
         val index = current.indexOfFirst { it.first.productId == product.productId }
+        val maxStock = product.stockCount.coerceAtLeast(1)
         if (index >= 0) {
             val existing = current[index]
-            current[index] = existing.copy(second = existing.second + quantity)
+            val newQty = (existing.second + quantity).coerceAtMost(maxStock)
+            current[index] = existing.copy(second = newQty)
         } else {
-            current.add(product to quantity)
+            current.add(product to quantity.coerceIn(1, maxStock))
         }
         _cartItems.value = current
+    }
+
+    fun updateCartQuantity(productId: String, newQuantity: Int) {
+        val current = _cartItems.value.toMutableList()
+        val index = current.indexOfFirst { it.first.productId == productId }
+        if (index >= 0) {
+            if (newQuantity <= 0) {
+                current.removeAt(index)
+            } else {
+                val maxStock = current[index].first.stockCount.coerceAtLeast(1)
+                current[index] = current[index].copy(second = newQuantity.coerceAtMost(maxStock))
+            }
+            _cartItems.value = current
+        }
     }
 
     fun removeFromCart(productId: String) {
@@ -923,11 +1429,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.createProduct(getApplication(), title, description, price, category, location, imageUrls, condition, stockCount)
             _showCreateProductDialog.value = false
             refreshSellerDashboard()
+            refreshProducts()
+        }
+    }
+
+    fun setEditingProduct(product: ProductEntity?) {
+        _editingProduct.value = product
+    }
+
+    fun updateProduct(
+        productId: String,
+        title: String,
+        description: String,
+        price: Double,
+        category: String,
+        location: String,
+        imageUrls: List<String>,
+        condition: String,
+        stockCount: Int,
+        isAvailable: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.updateProduct(
+                getApplication(),
+                productId,
+                title,
+                description,
+                price,
+                category,
+                location,
+                imageUrls,
+                condition,
+                stockCount,
+                isAvailable
+            )
+            _editingProduct.value = null
+            refreshSellerDashboard()
+            refreshProducts()
+        }
+    }
+
+    fun quickUpdateProductStock(
+        product: ProductEntity,
+        newStock: Int,
+        isAvailable: Boolean
+    ) {
+        val clampedStock = newStock.coerceAtLeast(0)
+        val effectiveAvailability = isAvailable && clampedStock > 0
+        viewModelScope.launch {
+            repository.updateProduct(
+                getApplication(),
+                product.productId,
+                product.title,
+                product.description,
+                product.price,
+                product.category,
+                product.location,
+                product.imageUrls,
+                product.condition,
+                clampedStock,
+                effectiveAvailability
+            )
+            refreshSellerDashboard()
+            refreshProducts()
         }
     }
 
     fun refreshSellerDashboard() {
         val user = currentUser.value ?: return
+        com.example.data.SupabaseConfig.resetBackoff()
         viewModelScope.launch {
             repository.fetchSellerOrdersAndSync(user.userId)
             repository.fetchProductsAndSync()
@@ -935,6 +1505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshProducts() {
+        com.example.data.SupabaseConfig.resetBackoff()
         viewModelScope.launch {
             repository.fetchProductsAndSync()
         }
@@ -942,6 +1513,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshBuyerOrders() {
         val user = currentUser.value ?: return
+        com.example.data.SupabaseConfig.resetBackoff()
         viewModelScope.launch {
             repository.fetchBuyerOrdersAndSync(user.userId)
         }
@@ -951,6 +1523,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateOrderStatus(orderId, status)
             refreshSellerDashboard()
+            refreshBuyerOrders()
         }
     }
 
@@ -963,15 +1536,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun checkCheckoutReadiness(): com.example.data.PaymentGatewayHealth {
+        return repository.checkCheckoutSystemHealth()
+    }
+
+    suspend fun placeVerifiedOrder(
+        product: ProductEntity,
+        quantity: Int = 1,
+        deliveryMethod: String = "STANDARD",
+        deliveryAddress: String = "Bujumbura Mairie",
+        paymentMethod: String = "Pay on Delivery (COD)",
+        paymentProviderId: String = "COD",
+        payerPhone: String = "",
+        paymentReference: String = "",
+        notes: String = ""
+    ): Result<String> {
+        val result = repository.placeVerifiedOrder(
+            product = product,
+            quantity = quantity,
+            deliveryMethod = deliveryMethod,
+            deliveryAddress = deliveryAddress,
+            paymentMethod = paymentMethod,
+            paymentProviderId = paymentProviderId,
+            payerPhone = payerPhone,
+            paymentReference = paymentReference,
+            notes = notes
+        )
+        return result.map { order ->
+            "#ORD-${order.orderId.takeLast(6).uppercase()}"
+        }
+    }
+
+    suspend fun placeVerifiedBucketOrders(
+        items: List<Pair<ProductEntity, Int>>,
+        deliveryMethod: String = "STANDARD",
+        deliveryAddress: String = "Bujumbura Mairie",
+        paymentMethod: String = "Pay on Delivery (COD)",
+        paymentProviderId: String = "COD",
+        payerPhone: String = "",
+        paymentReference: String = "",
+        notes: String = ""
+    ): Result<String> {
+        val result = repository.placeVerifiedBucketOrders(
+            items = items,
+            deliveryMethod = deliveryMethod,
+            deliveryAddress = deliveryAddress,
+            paymentMethod = paymentMethod,
+            paymentProviderId = paymentProviderId,
+            payerPhone = payerPhone,
+            paymentReference = paymentReference,
+            notes = notes
+        )
+        return result.map { orders ->
+            _cartItems.value = emptyList()
+            val firstCode = orders.firstOrNull()?.orderId?.takeLast(6)?.uppercase() ?: "BUCKET"
+            "#ORD-$firstCode (${orders.size})"
+        }
+    }
+
     fun placeOrder(
         product: ProductEntity,
         quantity: Int = 1,
         deliveryAddress: String = "Bujumbura Mairie",
         paymentMethod: String = "Pay on Delivery (COD)",
-        notes: String = ""
+        notes: String = "",
+        orderId: String? = null
     ) {
         viewModelScope.launch {
-            repository.placeOrder(product, quantity, deliveryAddress, paymentMethod, notes)
+            repository.placeVerifiedOrder(
+                product = product,
+                quantity = quantity,
+                deliveryAddress = deliveryAddress,
+                paymentMethod = paymentMethod,
+                notes = notes,
+                orderId = orderId
+            )
+        }
+    }
+
+    fun placeBucketOrders(
+        items: List<Pair<ProductEntity, Int>>,
+        deliveryAddress: String = "Bujumbura Mairie",
+        paymentMethod: String = "Pay on Delivery (COD)",
+        notes: String = ""
+    ) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val res = repository.placeVerifiedBucketOrders(
+                items = items,
+                deliveryAddress = deliveryAddress,
+                paymentMethod = paymentMethod,
+                notes = notes
+            )
+            if (res.isSuccess) {
+                _cartItems.value = emptyList()
+            }
         }
     }
 
@@ -981,7 +1640,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _selectedProduct.value = null
             _currentTab.value = 0 // navigate to chat to view inquiry
             val bId = currentUser.value?.userId ?: "usr_self_101"
-            _activeConversationId.value = "shop_inquiry_" + product.productId + "_" + bId
+            val convId = "shop_inquiry_" + product.productId + "_" + bId
+            openConversation(convId)
+        }
+    }
+
+    fun proposeNegotiationBid(productId: String, bidPrice: Double) {
+        viewModelScope.launch {
+            repository.proposeNegotiationBid(productId, bidPrice)
+        }
+    }
+
+    fun updateNegotiationStatus(negotiationId: String, status: String) {
+        viewModelScope.launch {
+            repository.updateNegotiationStatus(negotiationId, status)
         }
     }
 
@@ -990,6 +1662,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.submitOrderReview(order.orderId, rating, comment)
         }
     }
+
+    fun submitProductReview(product: ProductEntity, rating: Int, comment: String) {
+        viewModelScope.launch {
+            repository.submitProductReview(product, rating, comment)
+        }
+    }
+
+    fun getProductReviews(productId: String) = repository.getProductReviews(productId)
 
     // Story Actions
     fun openStory(story: StoryEntity) {
@@ -1007,15 +1687,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _showCreateStoryDialog.value = show
     }
 
-    fun postStory(caption: String) {
+    fun postStory(
+        caption: String,
+        mediaUri: String? = null,
+        backdropTheme: String = "emerald"
+    ) {
         viewModelScope.launch {
-            repository.postStory(caption)
+            repository.postStory(caption, mediaUri, backdropTheme, getApplication())
             _showCreateStoryDialog.value = false
+        }
+    }
+
+    fun replyToStory(story: StoryEntity, reply: String) {
+        if (reply.isBlank()) return
+        viewModelScope.launch {
+            val existingConv = conversations.value.firstOrNull {
+                !it.isGroup &&
+                    !it.conversationId.startsWith("shop_inquiry_") &&
+                    !it.conversationId.startsWith("conv_order_") &&
+                    it.participantId == story.userId
+            }
+            val targetConvId = existingConv?.conversationId ?: "conv_story_${story.userId}".also { newId ->
+                repository.ensureConversationExists(
+                    conversationId = newId,
+                    participantId = story.userId,
+                    participantName = story.userName.ifBlank { "Yaga User" },
+                    participantPhone = "",
+                    participantAvatar = story.userAvatar
+                )
+            }
+            repository.sendMessage(targetConvId, "Replying to story: '$reply'")
         }
     }
 
     // Profile & Settings Actions
     fun toggleSettingsScreen(show: Boolean) {
+        if (show) {
+            refreshCacheSize()
+        }
         _showSettingsScreen.value = show
     }
 
@@ -1038,37 +1747,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: String) {
         _themeMode.value = mode
+        settingsStore.themeMode = mode
     }
 
     fun setCurrency(newCurrency: String) {
         _currency.value = newCurrency
+        settingsStore.currency = newCurrency
     }
 
     fun setLanguage(newLanguage: String) {
         _language.value = newLanguage
+        settingsStore.language = newLanguage
     }
 
     fun setRegion(newRegion: String) {
         _region.value = newRegion
+        settingsStore.region = newRegion
     }
 
     fun toggleNotifications(enabled: Boolean) {
         _notificationsEnabled.value = enabled
+        settingsStore.notificationsEnabled = enabled
         com.example.util.NotificationHelper.isEnabled = enabled
     }
 
     fun toggleChatAlerts(enabled: Boolean) {
         _chatAlerts.value = enabled
+        settingsStore.chatAlerts = enabled
         com.example.util.NotificationHelper.chatAlertsEnabled = enabled
     }
 
     fun toggleMarketAlerts(enabled: Boolean) {
         _marketAlerts.value = enabled
+        settingsStore.marketAlerts = enabled
         com.example.util.NotificationHelper.marketAlertsEnabled = enabled
     }
 
     fun setMediaAutoDownload(option: String) {
         _mediaAutoDownload.value = option
+        settingsStore.mediaAutoDownload = option
+    }
+
+    fun setAutoBackupWifiOnly(enabled: Boolean) {
+        _autoBackupWifiOnly.value = enabled
+        settingsStore.autoBackupWifiOnly = enabled
+    }
+
+    fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _appCacheSizeBytes.value = com.example.util.NetworkAndCacheHelper.getAppCacheSizeBytes(getApplication())
+        }
+    }
+
+    fun clearAppCache(onComplete: (Long) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val freed = com.example.util.NetworkAndCacheHelper.clearAppCache(getApplication())
+            _appCacheSizeBytes.value = com.example.util.NetworkAndCacheHelper.getAppCacheSizeBytes(getApplication())
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onComplete(freed)
+            }
+        }
+    }
+
+    fun sendPasswordResetEmail(email: String, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val targetEmail = if (email.isNotBlank()) email else repository.getCurrentUserDirect()?.email.orEmpty()
+            val result = repository.sendPasswordResetEmail(targetEmail)
+            result.onSuccess { msg ->
+                onResult(true, msg)
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Unable to send password reset email.")
+            }
+        }
+    }
+
+    fun sendPasswordResetEmail(onResult: (Boolean, String) -> Unit) {
+        sendPasswordResetEmail("", onResult)
     }
 
     fun updateProfile(
@@ -1077,12 +1831,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         location: String,
         bio: String,
         avatarUrl: String,
-        imageBytes: ByteArray?,
-        accountType: String,
-        businessName: String,
-        businessCategory: String,
-        businessAddress: String,
-        businessHours: String
+        imageBytes: ByteArray?
     ) {
         viewModelScope.launch {
             _profileSyncStatus.value = "SYNCING"
@@ -1095,7 +1844,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Check phone duplicate
             if (phone.isNotBlank() && phone != curr.phone) {
                 val existingPhoneUser = repository.fetchUserByPhoneFromSupabase(phone)
-                if (existingPhoneUser != null && existingPhoneUser.userId != userId) {
+                if (existingPhoneUser != null &&
+                    existingPhoneUser.userId != userId &&
+                    !existingPhoneUser.email.equals(curr.email, ignoreCase = true)
+                ) {
                     _profileSyncStatus.value = "ERROR_PHONE_EXISTS"
                     return@launch
                 }
@@ -1104,7 +1856,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Check email duplicate
             if (curr.email.isNotBlank()) {
                 val existingEmailUser = repository.fetchUserByEmailFromSupabase(curr.email)
-                if (existingEmailUser != null && existingEmailUser.userId != userId) {
+                if (existingEmailUser != null &&
+                    existingEmailUser.userId != userId &&
+                    !existingEmailUser.email.equals(curr.email, ignoreCase = true)
+                ) {
                     _profileSyncStatus.value = "ERROR_EMAIL_EXISTS"
                     return@launch
                 }
@@ -1123,12 +1878,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 phone = phone,
                 location = location,
                 bio = bio,
-                avatarUrl = finalAvatarUrl,
-                accountType = accountType,
-                businessName = businessName,
-                businessCategory = businessCategory,
-                businessAddress = businessAddress,
-                businessHours = businessHours
+                avatarUrl = finalAvatarUrl
             )
 
             val success = repository.saveUser(updatedUser)
@@ -1143,23 +1893,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun switchAccountType(type: String) {
-        viewModelScope.launch {
-            val curr = repository.getCurrentUserDirect() ?: return@launch
-            repository.saveUser(curr.copy(accountType = type))
-        }
-    }
-
     fun togglePrivacySetting(setting: String) {
         viewModelScope.launch {
             val curr = repository.getCurrentUserDirect() ?: return@launch
             val updated = when (setting) {
-                "ONLINE" -> curr.copy(onlinePresence = !curr.onlinePresence)
+                "ONLINE" -> {
+                    val newPresence = !curr.onlinePresence
+                    curr.copy(
+                        onlinePresence = newPresence,
+                        lastSeenTimestamp = if (newPresence) com.example.data.SupabaseConfig.currentServerTimeMillis() else 0L
+                    )
+                }
                 "CONTACTS" -> curr.copy(allowContactSync = !curr.allowContactSync)
                 "RECEIPTS" -> curr.copy(allowReadReceipts = !curr.allowReadReceipts)
                 else -> curr
             }
             repository.saveUser(updated)
+            repository.syncUserToSupabase(updated, forceRetry = true)
+            if (setting == "ONLINE") {
+                repository.sendPresencePing(updated.onlinePresence)
+            }
         }
     }
 

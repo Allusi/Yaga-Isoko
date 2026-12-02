@@ -13,8 +13,8 @@ data class ConversationEntity(
     val lastMessage: String = "",
     val lastMessageTime: Long = System.currentTimeMillis(),
     val unreadCount: Int = 0,
-    val isOnline: Boolean = true,
-    val lastSeenTimestamp: Long = System.currentTimeMillis(),
+    val isOnline: Boolean = false,
+    val lastSeenTimestamp: Long = 0L,
     val isTyping: Boolean = false,
     val isPinned: Boolean = false,
     val isGroup: Boolean = false,
@@ -23,5 +23,7 @@ data class ConversationEntity(
     val groupDescription: String = "",
     val adminIds: String = "",
     val memberIds: String = "",
-    val memberCount: Int = 1
+    val memberCount: Int = 1,
+    val lastMessageStatus: String = "READ",
+    val isLastMessageOutgoing: Boolean = false
 )

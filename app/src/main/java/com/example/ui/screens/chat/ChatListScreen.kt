@@ -2,10 +2,12 @@ package com.example.ui.screens.chat
 
 import android.widget.Toast
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -13,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
@@ -21,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -37,10 +39,10 @@ import java.util.*
 
 enum class ChatFilter(val label: String) {
     ALL("All"),
+    ONLINE("Online"),
     UNREAD("Unread"),
     GROUPS("Groups"),
-    PINNED("Pinned"),
-    INQUIRIES("Inquiries")
+    PINNED("Pinned")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,10 +54,12 @@ fun ChatListScreen(
     onOpenCallLogs: () -> Unit,
     onOpenRequests: () -> Unit,
     onAddFriend: () -> Unit,
-    onCreateGroupClick: () -> Unit = {},
+    onOpenYagaAiClick: () -> Unit = {},
     onTogglePin: (String) -> Unit = {},
     onToggleUnread: (String) -> Unit = {},
     onDeleteConversation: (String) -> Unit = {},
+    onClearChat: (String) -> Unit = {},
+    onRefreshPresence: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -64,6 +68,7 @@ fun ChatListScreen(
     var selectedFilter by remember { mutableStateOf(ChatFilter.ALL) }
     var selectedOptionsConversation by remember { mutableStateOf<ConversationEntity?>(null) }
     var conversationToDelete by remember { mutableStateOf<ConversationEntity?>(null) }
+    var conversationToClear by remember { mutableStateOf<ConversationEntity?>(null) }
     var mutedConversations by remember { mutableStateOf(setOf<String>()) }
 
     // Online users calculation - strictly active online contacts only (excluding shop inquiries from the online users bubble row)
@@ -77,12 +82,9 @@ fun ChatListScreen(
     }
 
     // Unread count total
-    val unreadTotal = remember(conversations) { conversations.count { it.unreadCount > 0 } }
-    val groupsTotal = remember(conversations) { conversations.count { it.isGroup } }
-    val pinnedTotal = remember(conversations) { conversations.count { it.isPinned } }
-    val inquiriesTotal = remember(conversations) {
-        conversations.count { it.conversationId.startsWith("conv_order_") || it.conversationId.startsWith("shop_inquiry_") }
-    }
+    val unreadTotal = remember(conversations) { conversations.count { it.unreadCount > 0 && !it.conversationId.startsWith("conv_order_") && !it.conversationId.startsWith("shop_inquiry_") } }
+    val groupsTotal = remember(conversations) { conversations.count { it.isGroup && !it.conversationId.startsWith("conv_order_") && !it.conversationId.startsWith("shop_inquiry_") } }
+    val pinnedTotal = remember(conversations) { conversations.count { it.isPinned && !it.conversationId.startsWith("conv_order_") && !it.conversationId.startsWith("shop_inquiry_") } }
 
     // Filter & Sort chats
     val filteredChats = remember(searchQuery, selectedFilter, conversations) {
@@ -93,15 +95,17 @@ fun ChatListScreen(
                         displayName.contains(searchQuery, ignoreCase = true) ||
                         conv.lastMessage.contains(searchQuery, ignoreCase = true)
 
+                val isNotInquiry = !conv.conversationId.startsWith("conv_order_") && !conv.conversationId.startsWith("shop_inquiry_")
+                
                 val matchesFilter = when (selectedFilter) {
                     ChatFilter.ALL -> true
+                    ChatFilter.ONLINE -> conv.isOnline && !conv.isGroup
                     ChatFilter.UNREAD -> conv.unreadCount > 0
                     ChatFilter.GROUPS -> conv.isGroup
                     ChatFilter.PINNED -> conv.isPinned
-                    ChatFilter.INQUIRIES -> conv.conversationId.startsWith("conv_order_") || conv.conversationId.startsWith("shop_inquiry_")
                 }
 
-                matchesSearch && matchesFilter
+                matchesSearch && matchesFilter && isNotInquiry
             }
             .sortedWith(
                 compareByDescending<ConversationEntity> { it.isPinned }
@@ -109,28 +113,37 @@ fun ChatListScreen(
             )
     }
 
-    val pendingRequestsCount = friendRequests.count { it.status == "PENDING" }
+    val pendingRequestsCount = friendRequests.count { !it.isOutgoing && it.status == "PENDING" }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (isSearching) {
                 TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search chats...", fontSize = 14.sp) },
+                            placeholder = {
+                                Text(
+                                    "Search chats...",
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = EmeraldPrimary,
-                                unfocusedBorderColor = Color.Transparent,
-                                focusedContainerColor = Color(0xFFF1F5F9),
-                                unfocusedContainerColor = Color(0xFFF1F5F9)
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                             ),
                             shape = RoundedCornerShape(20.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("header_search_input")
                         )
                     },
@@ -139,24 +152,55 @@ fun ChatListScreen(
                             isSearching = false
                             searchQuery = ""
                         }) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Close search", tint = EmeraldPrimary)
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Close search",
+                                tint = EmeraldPrimary
+                            )
                         }
                     },
                     actions = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear search", tint = TextSecondaryLight)
+                                Icon(
+                                    Icons.Default.Clear,
+                                    contentDescription = "Clear search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
                 )
             } else {
+                val strings = LocalAppStrings.current
                 TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
-                        Column {
-                            Text("Yaga", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = EmeraldDark)
-                            Text("Real-time Chat", fontSize = 12.sp, color = TextSecondaryLight)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = strings.tabYaga,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 24.sp,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            if (unreadTotal > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "$unreadTotal unread",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                     },
                     actions = {
@@ -165,12 +209,6 @@ fun ChatListScreen(
                             modifier = Modifier.testTag("search_action_button")
                         ) {
                             Icon(Icons.Default.Search, contentDescription = "Search", tint = EmeraldPrimary)
-                        }
-                        IconButton(
-                            onClick = onCreateGroupClick,
-                            modifier = Modifier.testTag("new_group_action_button")
-                        ) {
-                            Icon(Icons.Default.GroupAdd, contentDescription = "New Group", tint = EmeraldPrimary)
                         }
                         IconButton(
                             onClick = onOpenCallLogs,
@@ -185,13 +223,35 @@ fun ChatListScreen(
         },
         floatingActionButton = {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SmallFloatingActionButton(
-                    onClick = onCreateGroupClick,
-                    containerColor = EmeraldContainer,
-                    contentColor = EmeraldDark,
-                    modifier = Modifier.testTag("new_group_small_fab")
+                Surface(
+                    onClick = onOpenYagaAiClick,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("yaga_ai_fab")
                 ) {
-                    Icon(Icons.Default.GroupAdd, contentDescription = "New Group")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Yaga AI",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Yaga AI",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
                 FloatingActionButton(
                     onClick = onAddFriend,
@@ -210,44 +270,6 @@ fun ChatListScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (selectedFilter == ChatFilter.INQUIRIES) {
-                Surface(
-                    color = GoldAccent.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, GoldAccent.copy(alpha = 0.3f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Secure",
-                            tint = Color(0xFFB45309),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Private Negotiations",
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFB45309),
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = "Discuss prices, request discounts, and settle orders directly. Negotiations are fully private between you and the shop owner.",
-                                color = TextSecondaryLight,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            )
-                        }
-                    }
-                }
-            }
-
             // Friend Request Alert Banner if pending
             if (pendingRequestsCount > 0) {
                 Surface(
@@ -278,92 +300,135 @@ fun ChatListScreen(
                 }
             }
 
-            // 1. ONLINE USERS ROW (Near Header)
-            if (selectedFilter != ChatFilter.INQUIRIES) {
-                Column(modifier = Modifier.padding(vertical = 6.dp)) {
+            // 1. ONLINE USERS CARD (Near Header)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(start = 14.dp, end = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            val infiniteTransition = rememberInfiniteTransition(label = "active_now_pulse")
+                            val activeAlpha by infiniteTransition.animateFloat(
+                                initialValue = 0.5f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(900, easing = FastOutSlowInEasing),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "active_alpha"
+                            )
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(9.dp)
                                     .clip(CircleShape)
-                                    .background(if (onlineUsers.isNotEmpty()) OnlineGreen else Color.Gray)
+                                    .background(if (onlineUsers.isNotEmpty()) OnlineGreen.copy(alpha = activeAlpha) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Active Now",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Surface(
-                            shape = CircleShape,
-                            color = EmeraldContainer,
-                            modifier = Modifier.padding(start = 6.dp)
-                        ) {
-                            Text(
-                                text = "${onlineUsers.size} online",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldDark,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (onlineUsers.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.padding(end = 2.dp)
+                            ) {
+                                Text(
+                                    text = "${onlineUsers.size} online",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (onlineUsers.isNotEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onRefreshPresence,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("refresh_presence_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Refresh Presence",
+                                    tint = EmeraldPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 
                     if (onlineUsers.isEmpty()) {
-                        Text(
-                            text = "No contacts online right now",
-                            fontSize = 12.sp,
-                            color = TextSecondaryLight,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                .clickable { onRefreshPresence() }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = "Sync presence",
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "No contacts currently online • Tap to refresh",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     } else {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("online_users_row")
                         ) {
-                            // Online User Avatars
                             items(onlineUsers, key = { "online_${it.conversationId}" }) { conv ->
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onOpenChat(conv.conversationId) }
+                                        .padding(horizontal = 2.dp, vertical = 2.dp)
                                         .testTag("online_user_item_${conv.conversationId}")
                                 ) {
                                     Box(contentAlignment = Alignment.BottomEnd) {
                                         UserAvatar(
                                             name = conv.participantName,
                                             avatarUrl = conv.participantAvatar,
-                                            size = 54.dp
+                                            size = 48.dp,
+                                            modifier = Modifier.border(2.dp, OnlineGreen, CircleShape)
                                         )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(15.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.background)
-                                                .padding(2.dp)
-                                                .clip(CircleShape)
-                                                .background(OnlineGreen)
-                                        )
+                                        OnlineIndicatorDot(isOnline = true)
                                     }
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(5.dp))
                                     Text(
                                         text = conv.participantName.split(" ").firstOrNull() ?: conv.participantName,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onBackground,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.widthIn(max = 60.dp)
@@ -377,7 +442,7 @@ fun ChatListScreen(
 
             // 2. CHAT FILTERS ROW (Below Online Users)
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -386,27 +451,36 @@ fun ChatListScreen(
                 items(ChatFilter.values()) { filter ->
                     val isSelected = selectedFilter == filter
                     val count = when (filter) {
-                        ChatFilter.ALL -> conversations.size
+                        ChatFilter.ALL -> conversations.filter { !it.conversationId.startsWith("conv_order_") && !it.conversationId.startsWith("shop_inquiry_") }.size
+                        ChatFilter.ONLINE -> onlineUsers.size
                         ChatFilter.UNREAD -> unreadTotal
                         ChatFilter.GROUPS -> groupsTotal
                         ChatFilter.PINNED -> pinnedTotal
-                        ChatFilter.INQUIRIES -> inquiriesTotal
                     }
 
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = if (isSelected) EmeraldPrimary else Color(0xFFF1F5F9),
-                        contentColor = if (isSelected) Color.White else Color(0xFF475569),
-                        border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        color = if (isSelected) EmeraldPrimary else MaterialTheme.colorScheme.surface,
+                        contentColor = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
                             .clickable { selectedFilter = filter }
                             .testTag("chat_filter_${filter.name.lowercase()}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (filter == ChatFilter.ONLINE) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) Color.White else OnlineGreen)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                            }
                             Text(
                                 text = filter.label,
                                 fontSize = 13.sp,
@@ -418,14 +492,17 @@ fun ChatListScreen(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(if (isSelected) Color.White.copy(alpha = 0.25f) else Color(0xFFCBD5E1))
+                                        .background(
+                                            if (isSelected) Color.White.copy(alpha = 0.25f)
+                                            else MaterialTheme.colorScheme.surfaceVariant
+                                        )
                                         .padding(horizontal = 6.dp, vertical = 1.dp)
                                 ) {
                                     Text(
                                         text = count.toString(),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) Color.White else Color(0xFF334155)
+                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -434,7 +511,7 @@ fun ChatListScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
             // 3. CHATS LIST
             if (filteredChats.isEmpty()) {
@@ -448,16 +525,13 @@ fun ChatListScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(24.dp)
                     ) {
-                        val emptyIcon = if (selectedFilter == ChatFilter.INQUIRIES) Icons.Default.Storefront else Icons.Default.QuestionAnswer
-                        val emptyTitle = if (selectedFilter == ChatFilter.INQUIRIES) "No Shop Inquiries yet" else "No chats found"
-                        val emptySub = if (selectedFilter == ChatFilter.INQUIRIES) {
-                            "Tap 'Inquire' on any item in Isoko Marketplace to negotiate custom prices and chat securely with sellers here."
-                        } else {
-                            if (searchQuery.isNotBlank()) "Try searching for a different contact"
+                        val emptyIcon = Icons.Default.QuestionAnswer
+                        val emptyTitle = "No chats found"
+                        val emptySub = if (searchQuery.isNotBlank()) "Try searching for a different contact"
                             else "No conversations match the '${selectedFilter.label}' filter"
-                        }
+                        
 
-                        Icon(emptyIcon, contentDescription = null, tint = if (selectedFilter == ChatFilter.INQUIRIES) GoldAccent else Color.LightGray, modifier = Modifier.size(64.dp))
+                        Icon(emptyIcon, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(64.dp))
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(emptyTitle, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp)
                         Spacer(modifier = Modifier.height(4.dp))
@@ -473,7 +547,8 @@ fun ChatListScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 4.dp)
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 140.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredChats, key = { it.conversationId }) { conv ->
                         ConversationRow(
@@ -481,10 +556,6 @@ fun ChatListScreen(
                             isMuted = mutedConversations.contains(conv.conversationId),
                             onClick = { onOpenChat(conv.conversationId) },
                             onLongClick = { selectedOptionsConversation = conv }
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 76.dp, end = 16.dp),
-                            color = Color.LightGray.copy(alpha = 0.25f)
                         )
                     }
                 }
@@ -591,7 +662,20 @@ fun ChatListScreen(
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color.LightGray.copy(alpha = 0.3f))
 
-                        // Option 5: Delete Chat
+                        // Option 5: Clear Chat History
+                        ChatOptionItem(
+                            icon = Icons.Default.DeleteSweep,
+                            iconTint = Color(0xFFE53E3E),
+                            title = "Clear Chat History",
+                            subtitle = "Delete all messages in this conversation",
+                            testTag = "option_clear_chat",
+                            onClick = {
+                                conversationToClear = conv
+                                selectedOptionsConversation = null
+                            }
+                        )
+
+                        // Option 6: Delete Chat
                         ChatOptionItem(
                             icon = Icons.Default.DeleteForever,
                             iconTint = Color.Red,
@@ -613,7 +697,36 @@ fun ChatListScreen(
             )
         }
 
-        // 5. DELETE CONFIRMATION DIALOG
+        // 5. CLEAR CHAT CONFIRMATION DIALOG
+        conversationToClear?.let { conv ->
+            val displayName = if (conv.isGroup) conv.groupTitle.ifBlank { conv.participantName } else conv.participantName
+            AlertDialog(
+                onDismissRequest = { conversationToClear = null },
+                modifier = Modifier.testTag("clear_chat_confirm_dialog"),
+                icon = { Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = Color(0xFFE53E3E), modifier = Modifier.size(36.dp)) },
+                title = { Text("Clear Chat History?", fontWeight = FontWeight.Bold) },
+                text = { Text("Are you sure you want to clear all messages in '$displayName'? This action cannot be undone.") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onClearChat(conv.conversationId)
+                            Toast.makeText(context, "Cleared chat history for $displayName", Toast.LENGTH_SHORT).show()
+                            conversationToClear = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53E3E))
+                    ) {
+                        Text("Clear", color = Color.White)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { conversationToClear = null }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        // 6. DELETE CONFIRMATION DIALOG
         conversationToDelete?.let { conv ->
             val displayName = if (conv.isGroup) conv.groupTitle.ifBlank { conv.participantName } else conv.participantName
             AlertDialog(
@@ -684,6 +797,7 @@ fun ChatOptionItem(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ConversationRow(
     conversation: ConversationEntity,
@@ -699,40 +813,40 @@ fun ConversationRow(
         if (conversation.isGroup) conversation.groupTitle.ifBlank { conversation.participantName }
         else conversation.participantName
     }
+    val hasUnread = conversation.unreadCount > 0
 
-    Row(
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (hasUnread) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (hasUnread) 1.2.dp else 1.dp,
+            color = if (hasUnread) EmeraldPrimary.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
+        tonalElevation = if (hasUnread) 2.dp else 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { onClick() },
-                    onLongPress = { onLongClick() }
-                )
-            }
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("chat_row_${conversation.conversationId}"),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .testTag("chat_row_${conversation.conversationId}")
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    if (hasUnread) EmeraldPrimary.copy(alpha = 0.04f) else Color.Transparent
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         val isShop = conversation.conversationId.startsWith("conv_order_") || conversation.conversationId.startsWith("shop_inquiry_")
 
-        // Avatar with online status / group badge / shop badge
+        // Avatar with online status / group badge / shop badge overlay
         Box(contentAlignment = Alignment.BottomEnd) {
-            if (isShop) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (conversation.conversationId.startsWith("conv_order_")) EmeraldContainer else Color(0xFFFEF3C7),
-                    modifier = Modifier.size(52.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (conversation.conversationId.startsWith("conv_order_")) Icons.Default.ShoppingBag else Icons.Default.Storefront,
-                            contentDescription = "Shop",
-                            tint = if (conversation.conversationId.startsWith("conv_order_")) EmeraldDark else Color(0xFFD97706),
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                }
-            } else if (conversation.isGroup) {
+            if (conversation.isGroup) {
                 Surface(
                     shape = CircleShape,
                     color = EmeraldContainer,
@@ -743,21 +857,21 @@ fun ConversationRow(
                     }
                 }
             } else {
+                val isOnlineNow = !conversation.isGroup && conversation.isOnline
                 UserAvatar(
-                    name = conversation.participantName,
+                    name = displayName,
                     avatarUrl = conversation.participantAvatar,
                     size = 52.dp,
+                    modifier = if (isOnlineNow) Modifier.border(2.dp, OnlineGreen, CircleShape) else Modifier,
                     testTag = "chat_avatar_${conversation.conversationId}"
                 )
             }
 
-            if (!conversation.isGroup && !isShop) {
-                OnlineIndicatorDot(isOnline = conversation.isOnline)
-            } else if (!isShop) {
+            if (conversation.isGroup) {
                 Surface(
                     shape = CircleShape,
                     color = EmeraldDark,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
@@ -768,6 +882,24 @@ fun ConversationRow(
                         )
                     }
                 }
+            } else if (isShop) {
+                val isOrder = conversation.conversationId.startsWith("conv_order_")
+                Surface(
+                    shape = CircleShape,
+                    color = if (isOrder) EmeraldPrimary else Color(0xFFD97706),
+                    modifier = Modifier.size(18.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isOrder) Icons.Default.ShoppingBag else Icons.Default.Storefront,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
+            } else if (conversation.isOnline) {
+                OnlineIndicatorDot(isOnline = true)
             }
         }
 
@@ -803,6 +935,33 @@ fun ConversationRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (!conversation.isGroup && !isShop && conversation.isOnline) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldContainer,
+                            modifier = Modifier.padding(start = 2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(OnlineGreen)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "ONLINE",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = EmeraldDark
+                                )
+                            }
+                        }
+                    }
                     if (isShop) {
                         Spacer(modifier = Modifier.width(6.dp))
                         val isOrder = conversation.conversationId.startsWith("conv_order_")
@@ -836,7 +995,7 @@ fun ConversationRow(
                     Text(
                         text = timeStr,
                         fontSize = 12.sp,
-                        color = if (conversation.unreadCount > 0) EmeraldPrimary else TextSecondaryLight,
+                        color = if (conversation.unreadCount > 0) EmeraldPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (conversation.unreadCount > 0) FontWeight.Bold else FontWeight.Normal
                     )
                 }
@@ -849,15 +1008,51 @@ fun ConversationRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (conversation.isTyping) "typing..." else conversation.lastMessage,
-                    fontSize = 14.sp,
-                    color = if (conversation.isTyping) EmeraldLight else TextSecondaryLight,
-                    fontWeight = if (conversation.isTyping || conversation.unreadCount > 0) FontWeight.Bold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    if (conversation.isLastMessageOutgoing && !conversation.isTyping && conversation.lastMessage.isNotBlank()) {
+                        val (statusIcon, statusTint) = when (conversation.lastMessageStatus) {
+                            "SENDING", "PENDING" -> Icons.Default.Schedule to MaterialTheme.colorScheme.onSurfaceVariant
+                            "READ" -> Icons.Default.DoneAll to ReadBlue
+                            "DELIVERED" -> Icons.Default.DoneAll to MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> Icons.Default.Check to MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Icon(
+                            imageVector = statusIcon,
+                            contentDescription = conversation.lastMessageStatus,
+                            tint = statusTint,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .padding(end = 4.dp)
+                                .testTag("chat_list_status_icon")
+                        )
+                    }
+
+                    val isOnlineFriend = !conversation.isGroup && !isShop && conversation.isOnline
+                    val subtitleText = when {
+                        conversation.isTyping -> "typing..."
+                        conversation.lastMessage.isNotBlank() -> conversation.lastMessage
+                        isOnlineFriend -> "Active now"
+                        else -> ""
+                    }
+                    val subtitleColor = when {
+                        conversation.isTyping -> EmeraldPrimary
+                        conversation.lastMessage.isBlank() && isOnlineFriend -> EmeraldPrimary
+                        conversation.unreadCount > 0 -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
+                    Text(
+                        text = subtitleText,
+                        fontSize = 13.5.sp,
+                        color = subtitleColor,
+                        fontWeight = if (conversation.isTyping || conversation.unreadCount > 0 || (conversation.lastMessage.isBlank() && isOnlineFriend)) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 if (conversation.unreadCount > 0) {
                     Surface(
@@ -875,6 +1070,7 @@ fun ConversationRow(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -896,7 +1092,7 @@ fun OnlineIndicatorDot(isOnline: Boolean, modifier: Modifier = Modifier) {
         modifier = modifier
             .size(15.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.surface)
             .padding(2.dp)
             .clip(CircleShape)
             .background(if (isOnline) OnlineGreen.copy(alpha = alpha) else Color(0xFF9CA3AF))

@@ -23,13 +23,17 @@ val IndigoContainer = Color(0xFFDCFCE7)
 val GoldAccent = Color(0xFFF59E0B)
 val GoldLight = Color(0xFFFBBF24)
 
-// Neutral Pure White & Crisp Light Palette
-val GeometricBg = Color(0xFFFFFFFF) // Pure White Background
-val SurfaceLight = Color(0xFFFFFFFF) // Pure White Surface
-val SurfaceDark = Color(0xFF111827)
-val CardDark = Color(0xFF1F2937)
-val TextPrimaryDark = Color(0xFFF9FAFB)
-val TextSecondaryDark = Color(0xFF9CA3AF)
+// Brand depth accents
+val BrandForestDeep = Color(0xFF064E3B)
+val BrandEmeraldRich = Color(0xFF047857)
+
+// Neutral Layered Canvas & Dark Emerald-Obsidian Palette
+val GeometricBg = Color(0xFFF5F8F6) // Soft porcelain-emerald canvas for crisp card elevation
+val SurfaceLight = Color(0xFFFFFFFF)
+val SurfaceDark = Color(0xFF0A120F)
+val CardDark = Color(0xFF13201B)
+val TextPrimaryDark = Color(0xFFF8FAFC)
+val TextSecondaryDark = Color(0xFF94A3B8)
 val TextPrimaryLight = Color(0xFF0F172A)
 val TextSecondaryLight = Color(0xFF475569)
 

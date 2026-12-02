@@ -142,7 +142,7 @@ fun CreateGroupDialog(
                     OutlinedTextField(
                         value = newPhoneInput,
                         onValueChange = { newPhoneInput = it },
-                        placeholder = { Text("+250 788 000 111") },
+                        placeholder = { Text("+257 79 000 111") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = EmeraldPrimary),
                         modifier = Modifier
@@ -153,7 +153,7 @@ fun CreateGroupDialog(
                     IconButton(
                         onClick = {
                             if (newPhoneInput.isNotBlank()) {
-                                val formatted = if (newPhoneInput.trim().startsWith("+")) newPhoneInput.trim() else "+250 ${newPhoneInput.trim()}"
+                                val formatted = if (newPhoneInput.trim().startsWith("+")) newPhoneInput.trim() else "+257 ${newPhoneInput.trim()}"
                                 if (!extraPhones.contains(formatted)) {
                                     extraPhones.add(formatted)
                                 }

@@ -27,11 +27,29 @@ interface ConversationDao {
     @Query("UPDATE conversations SET isOnline = :isOnline WHERE participantPhone = :phone")
     suspend fun updateOnlineStatusByPhone(phone: String, isOnline: Boolean)
 
+    @Query("UPDATE conversations SET isOnline = :isOnline, lastSeenTimestamp = :lastSeen WHERE conversationId = :id")
+    suspend fun updateOnlineAndLastSeen(id: String, isOnline: Boolean, lastSeen: Long)
+
+    @Query("UPDATE conversations SET isOnline = :isOnline, lastSeenTimestamp = :lastSeen WHERE participantPhone = :phone")
+    suspend fun updateOnlineAndLastSeenByPhone(phone: String, isOnline: Boolean, lastSeen: Long)
+
+    @Query("UPDATE conversations SET isOnline = 0 WHERE isGroup = 0")
+    suspend fun resetAllOnlineStatuses()
+
+    @Query("UPDATE conversations SET participantName = :name, participantAvatar = :avatar WHERE conversationId = :id")
+    suspend fun updateParticipantProfile(id: String, name: String, avatar: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertConversation(conversation: ConversationEntity)
 
     @Query("UPDATE conversations SET lastMessage = :lastMessage, lastMessageTime = :timestamp WHERE conversationId = :id")
     suspend fun updateLastMessage(id: String, lastMessage: String, timestamp: Long)
+
+    @Query("UPDATE conversations SET lastMessage = :lastMessage, lastMessageTime = :timestamp, lastMessageStatus = :status, isLastMessageOutgoing = :isOutgoing WHERE conversationId = :id")
+    suspend fun updateLastMessageDetails(id: String, lastMessage: String, timestamp: Long, status: String, isOutgoing: Boolean)
+
+    @Query("UPDATE conversations SET lastMessageStatus = :status WHERE conversationId = :id")
+    suspend fun updateLastMessageStatus(id: String, status: String)
 
     @Query("UPDATE conversations SET isTyping = :isTyping WHERE conversationId = :id")
     suspend fun updateTypingStatus(id: String, isTyping: Boolean)

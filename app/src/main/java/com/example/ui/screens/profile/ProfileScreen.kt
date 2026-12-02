@@ -1,6 +1,8 @@
 package com.example.ui.screens.profile
 
+import android.content.Intent
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,11 +18,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -32,7 +36,6 @@ import com.example.ui.theme.*
 @Composable
 fun ProfileScreen(
     user: UserEntity?,
-    onSwitchAccountType: (String) -> Unit,
     onTogglePrivacy: (String) -> Unit,
     onOpenEditProfile: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -43,19 +46,36 @@ fun ProfileScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+    val strings = LocalAppStrings.current
     var showQrDialog by remember { mutableStateOf(false) }
-    var showCreateShopPrompt by remember { mutableStateOf(false) }
+
+    val displayName = user?.name?.takeIf { it.isNotBlank() } ?: "Yaga User"
+    val displayEmail = user?.email?.takeIf { it.isNotBlank() } ?: "No email linked"
+    val displayPhone = user?.phone?.takeIf { it.isNotBlank() } ?: "No phone added"
+    val displayLocation = user?.location?.takeIf { it.isNotBlank() } ?: "Location not set"
+    val displayBio = user?.bio?.takeIf { it.isNotBlank() } ?: "No bio added yet."
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Account Profile", fontWeight = FontWeight.Bold) },
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                title = {
+                    Text(
+                        text = strings.profileTitle,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 23.sp,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                },
                 actions = {
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("open_settings_button")
                     ) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = LightGreenPrimary)
+                        Icon(Icons.Default.Settings, contentDescription = strings.settingsTitle, tint = EmeraldPrimary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
@@ -70,26 +90,37 @@ fun ProfileScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            // Header Card
+            // Gradient Profile Hero Card
             Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = EmeraldDark),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(BrandForestDeep, EmeraldDark, BrandEmeraldRich)
+                            )
+                        )
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Surface(
-                            shape = CircleShape,
-                            color = GoldAccent,
-                            modifier = Modifier.size(84.dp)
-                        ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Surface(
+                                shape = CircleShape,
+                                color = GoldAccent,
+                                border = BorderStroke(2.5.dp, GoldLight),
+                                modifier = Modifier.size(88.dp)
+                            ) {
                             if (!user?.avatarUrl.isNullOrBlank()) {
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
-                                        .data(user.avatarUrl)
+                                        .data(user?.avatarUrl)
                                         .crossfade(true)
                                         .build(),
                                     contentDescription = "Profile Picture",
@@ -101,7 +132,7 @@ fun ProfileScreen(
                             } else {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = user?.name?.take(1)?.uppercase() ?: "A",
+                                        text = displayName.take(1).uppercase(),
                                         color = Color.Black,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 32.sp
@@ -127,7 +158,7 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = (user?.name ?: "").ifEmpty { "User" },
+                        text = displayName,
                         color = Color.White,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
@@ -135,19 +166,17 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    if (!user?.email.isNullOrBlank()) {
-                        Text(
-                            text = user?.email ?: "",
-                            color = Color.White.copy(0.9f),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
+                    Text(
+                        text = displayEmail,
+                        color = Color.White.copy(0.9f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = "${(user?.phone ?: "").ifEmpty { "+257 79 123 456" }} • ${(user?.location ?: "").ifEmpty { "Bujumbura, Burundi" }}",
+                        text = "$displayPhone • $displayLocation",
                         color = EmeraldLight,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
@@ -156,35 +185,31 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = (user?.bio ?: "").ifEmpty { "Using Yaga Isoko Burundi" },
-                        color = Color.White.copy(0.85f),
+                        text = displayBio,
+                        color = Color.White.copy(0.88f),
                         fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        color = GoldAccent.copy(0.2f),
+                        shape = RoundedCornerShape(20.dp)
                     ) {
-                        Surface(
-                            color = GoldAccent.copy(0.2f),
-                            shape = RoundedCornerShape(20.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Verified, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "VERIFIED ${user?.accountType ?: "PERSONAL"} ACCOUNT",
-                                    color = GoldAccent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
+                            Icon(Icons.Default.Verified, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "VERIFIED YAGA USER",
+                                color = GoldAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         }
                     }
 
@@ -215,12 +240,13 @@ fun ProfileScreen(
                             onClick = { showQrDialog = true },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(0.6f)),
+                            border = BorderStroke(1.dp, Color.White.copy(0.6f)),
                             modifier = Modifier.testTag("header_qr_code_btn")
                         ) {
                             Icon(Icons.Default.QrCode, contentDescription = "QR Code", modifier = Modifier.size(18.dp))
                         }
                     }
+                }
                 }
             }
 
@@ -228,8 +254,10 @@ fun ProfileScreen(
 
             // Quick Menu Options Card
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -237,7 +265,10 @@ fun ProfileScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable { onOpenSettings() }
+                            .padding(vertical = 4.dp)
                             .testTag("profile_settings_shortcut"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -254,21 +285,22 @@ fun ProfileScreen(
                             }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
-                                Text("Settings & Preferences", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("Account, notifications, currency & region", fontSize = 12.sp, color = TextSecondaryLight)
+                                Text(strings.settingsShortcutTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(strings.settingsShortcutSubtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondaryLight)
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-                    // My Listings Shortcut
+                    // Seller Hub / My Listings
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenMarketplaceListings() }
-                            .testTag("profile_listings_shortcut"),
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clickable { onOpenSellerDashboard() }
+                            .testTag("profile_seller_hub_shortcut"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -284,11 +316,11 @@ fun ProfileScreen(
                             }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
-                                Text("Isoko Marketplace Listings", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("View products posted in Burundi catalog", fontSize = 12.sp, color = TextSecondaryLight)
+                                Text(strings.sellerHubTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(strings.sellerHubSubtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondaryLight)
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
@@ -297,6 +329,7 @@ fun ProfileScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .clickable { onOpenMyOrders() }
                             .testTag("profile_orders_shortcut"),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -314,113 +347,11 @@ fun ProfileScreen(
                             }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
-                                Text("My Orders & Reviews", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("Track your purchases and leave reviews", fontSize = 12.sp, color = TextSecondaryLight)
+                                Text(strings.myOrdersTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(strings.myOrdersSubtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondaryLight)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Account Type Switch Card
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Account Mode", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Switch between personal usage and business catalog mode.",
-                        fontSize = 12.sp,
-                        color = TextSecondaryLight
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val isPersonal = user?.accountType == "PERSONAL"
-                        FilterChip(
-                            selected = isPersonal,
-                            onClick = { onSwitchAccountType("PERSONAL") },
-                            label = { Text("Personal Profile") },
-                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("switch_personal_profile_chip")
-                        )
-
-                        val isBusiness = user?.accountType == "BUSINESS"
-                        FilterChip(
-                            selected = isBusiness,
-                            onClick = {
-                                onSwitchAccountType("BUSINESS")
-                                if (user?.businessName.isNullOrBlank()) {
-                                    showCreateShopPrompt = true
-                                }
-                            },
-                            label = { Text("Business Profile") },
-                            leadingIcon = { Icon(Icons.Default.BusinessCenter, contentDescription = null) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("switch_business_profile_chip")
-                        )
-                    }
-                }
-            }
-
-            if (user?.accountType == "BUSINESS") {
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Business Details Card
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(2.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Business Store Information", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = GoldAccent)
-                            Icon(Icons.Default.Storefront, contentDescription = null, tint = GoldAccent)
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-
-                        ProfileDetailRow(label = "STORE NAME", value = user.businessName.ifBlank { "Bujumbura Tech Hub Store" })
-                        ProfileDetailRow(label = "CATEGORY", value = user.businessCategory.ifBlank { "Electronics & Gadgets" })
-                        ProfileDetailRow(label = "ADDRESS", value = user.businessAddress.ifBlank { "Avenue de l'Indépendance, Bujumbura" })
-                        ProfileDetailRow(label = "BUSINESS HOURS", value = user.businessHours.ifBlank { "Mon - Sat: 8:00 AM - 7:00 PM" })
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Button(
-                            onClick = {
-                                if (user?.businessName.isNullOrBlank()) {
-                                    showCreateShopPrompt = true
-                                } else {
-                                    onOpenSellerDashboard()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Open Seller Dashboard", fontWeight = FontWeight.Bold)
-                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -429,12 +360,14 @@ fun ProfileScreen(
 
             // Privacy & Security Card
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Privacy & Security Quick Toggles", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(strings.privacyTogglesTitle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
 
                     Spacer(modifier = Modifier.height(10.dp))
 
@@ -445,7 +378,7 @@ fun ProfileScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Online Presence", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Show when you are active on Yaga chat", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text("Show when you are active on Yaga chat", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = user?.onlinePresence == true,
@@ -463,7 +396,7 @@ fun ProfileScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Auto Contact Syncing", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Sync phone contacts to find friends automatically", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text("Sync phone contacts to find friends automatically", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = user?.allowContactSync == true,
@@ -480,7 +413,7 @@ fun ProfileScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Read Receipts (Blue Ticks)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Send and receive read status for chat messages", fontSize = 12.sp, color = TextSecondaryLight)
+                            Text("Send and receive read status for chat messages", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = user?.allowReadReceipts == true,
@@ -496,7 +429,7 @@ fun ProfileScreen(
             OutlinedButton(
                 onClick = onResetOnboarding,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -505,7 +438,7 @@ fun ProfileScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Re-run Onboarding Flow / Log Out", fontWeight = FontWeight.Bold)
+                    Text(strings.logoutResetLabel, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -519,7 +452,7 @@ fun ProfileScreen(
             onDismissRequest = { showQrDialog = false },
             title = {
                 Text(
-                    text = "${user?.name ?: "Yaga"} Profile QR Code",
+                    text = "$displayName Profile QR Code",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -533,11 +466,10 @@ fun ProfileScreen(
                     Text("Scan to connect on Yaga chat or view Isoko listings", fontSize = 12.sp, color = TextSecondaryLight)
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // QR Visual Representation
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color.White,
-                        border = androidx.compose.foundation.BorderStroke(2.dp, LightGreenPrimary),
+                        border = BorderStroke(2.dp, LightGreenPrimary),
                         modifier = Modifier
                             .size(180.dp)
                             .padding(8.dp)
@@ -562,12 +494,24 @@ fun ProfileScreen(
                 }
             },
             confirmButton = {
+                val profileUrl = "https://yaga.bi/user/${user?.userId ?: "101"}"
                 Button(
                     onClick = {
-                        Toast.makeText(context, "Profile link copied to clipboard!", Toast.LENGTH_SHORT).show()
+                        clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(profileUrl))
+                        Toast.makeText(context, "Profile link copied: $profileUrl", Toast.LENGTH_SHORT).show()
+                        try {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "Connect with $displayName on Yaga Isoko: $profileUrl")
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Profile Link"))
+                        } catch (_: Exception) {
+                            // Chooser unavailable in headless test runner; clipboard copy still succeeded
+                        }
                         showQrDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = LightGreenPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = LightGreenPrimary),
+                    modifier = Modifier.testTag("share_profile_link_button")
                 ) {
                     Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -580,58 +524,5 @@ fun ProfileScreen(
                 }
             }
         )
-    }
-
-    if (showCreateShopPrompt) {
-        AlertDialog(
-            onDismissRequest = { showCreateShopPrompt = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Storefront,
-                    contentDescription = null,
-                    tint = GoldAccent,
-                    modifier = Modifier.size(36.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "Create Business Shop",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
-                )
-            },
-            text = {
-                Text(
-                    text = "You haven't set up your business details yet. To list products in the marketplace and manage orders, please configure your shop name, category, and address for business purposes.",
-                    fontSize = 14.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showCreateShopPrompt = false
-                        onOpenEditProfile()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Create Shop Now")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreateShopPrompt = false }) {
-                    Text("Maybe Later")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-fun ProfileDetailRow(label: String, value: String) {
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        Text(text = label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondaryLight)
-        Text(text = value, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }

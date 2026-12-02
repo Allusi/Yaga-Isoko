@@ -13,34 +13,40 @@ import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
     primary = IndigoLight,
-    onPrimary = IndigoDark,
-    primaryContainer = IndigoPrimary,
-    onPrimaryContainer = Color.White,
+    onPrimary = Color(0xFF052E16),
+    primaryContainer = Color(0xFF14532D),
+    onPrimaryContainer = Color(0xFFDCFCE7),
     secondary = EmeraldLight,
     onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF451A03),
+    onSecondaryContainer = Color(0xFFFDE68A),
     tertiary = GoldAccent,
     background = SurfaceDark,
     onBackground = TextPrimaryDark,
     surface = CardDark,
     onSurface = TextPrimaryDark,
-    surfaceVariant = Color(0xFF334155),
-    onSurfaceVariant = TextSecondaryDark
+    surfaceVariant = Color(0xFF1B2B25),
+    onSurfaceVariant = TextSecondaryDark,
+    outlineVariant = Color(0xFF283C34)
 )
 
 private val LightColorScheme = lightColorScheme(
     primary = IndigoPrimary,
     onPrimary = Color.White,
-    primaryContainer = IndigoContainer,
-    onPrimaryContainer = IndigoDark,
+    primaryContainer = EmeraldContainer,
+    onPrimaryContainer = EmeraldDark,
     secondary = EmeraldLight,
     onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFEF3C7),
+    onSecondaryContainer = Color(0xFF92400E),
     tertiary = GoldAccent,
     background = GeometricBg,
     onBackground = TextPrimaryLight,
     surface = Color.White,
     onSurface = TextPrimaryLight,
-    surfaceVariant = Color(0xFFEEF2FF),
-    onSurfaceVariant = TextSecondaryLight
+    surfaceVariant = Color(0xFFEDF2EF),
+    onSurfaceVariant = TextSecondaryLight,
+    outlineVariant = Color(0xFFE2E8E5)
 )
 
 @Composable

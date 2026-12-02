@@ -30,8 +30,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.data.PaymentGatewayHealth
+import com.example.ui.components.OrderCheckoutDialog
+import com.example.data.local.entity.OrderEntity
 import com.example.data.local.entity.ProductEntity
+import com.example.data.local.entity.ProductReviewEntity
 import com.example.ui.theme.*
+import com.example.util.CurrencyFormatter
+import kotlinx.coroutines.launch
 
 enum class ProductDetailTab {
     OVERVIEW,
@@ -44,26 +50,45 @@ enum class ProductDetailTab {
 @Composable
 fun ProductDetailScreen(
     product: ProductEntity,
+    productReviews: List<OrderEntity> = emptyList(),
+    dedicatedReviews: List<ProductReviewEntity> = emptyList(),
+    onSubmitReview: ((rating: Int, comment: String) -> Unit)? = null,
     onAddToCart: (quantity: Int) -> Unit = {},
     onPlaceOrder: (quantity: Int, deliveryAddress: String, paymentMethod: String, notes: String) -> Unit,
+    onCheckCheckoutReadiness: (suspend () -> PaymentGatewayHealth)? = null,
+    onVerifyAndSubmitOrder: (suspend (
+        quantity: Int,
+        deliveryMethod: String,
+        deliveryAddress: String,
+        paymentMethod: String,
+        paymentProviderId: String,
+        payerPhone: String,
+        paymentReference: String,
+        notes: String
+    ) -> Result<String>)? = null,
     onChatSeller: () -> Unit = {},
     onOpenMyOrders: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onBack: () -> Unit,
+    preferredCurrency: String = "BIF",
+    defaultRegion: String = "Bujumbura",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var isLiked by remember { mutableStateOf(product.isFavorite) }
+    val coroutineScope = rememberCoroutineScope()
+    val isOutOfStock = !product.isAvailable || product.stockCount <= 0
+    val pagerState = rememberPagerState(pageCount = { product.imageUrls.size.coerceAtLeast(1) })
+    var isLiked by remember(product.isFavorite) { mutableStateOf(product.isFavorite) }
     var selectedTab by remember { mutableStateOf(ProductDetailTab.OVERVIEW) }
     var showCheckoutDialog by remember { mutableStateOf(false) }
     var showFullScreenImage by remember { mutableStateOf(false) }
     var selectedQuantity by remember { mutableIntStateOf(1) }
-    var selectedImageIndex by remember { mutableIntStateOf(0) }
     var orderSuccessNotice by remember { mutableStateOf<String?>(null) }
     var showReviewDialog by remember { mutableStateOf(false) }
 
-    // User-submitted reviews list
-    val customReviews = remember { mutableStateListOf<Pair<String, String>>() }
+    // User-submitted reviews list (Reviewer Name, Rating Stars 1..5, Comment)
+    val customReviews = remember { mutableStateListOf<Triple<String, Int, String>>() }
+    val totalReviewsCount = maxOf(product.reviewCount, dedicatedReviews.size + productReviews.size + customReviews.size)
 
     Scaffold(
         topBar = {
@@ -108,6 +133,7 @@ fun ProductDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -154,12 +180,13 @@ fun ProductDetailScreen(
                             onAddToCart(selectedQuantity)
                             orderSuccessNotice = "Added $selectedQuantity × '${product.title}' to Shopping Bucket!"
                         },
+                        enabled = !isOutOfStock,
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldContainer, contentColor = EmeraldPrimary),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp),
                         modifier = Modifier
                             .weight(1.2f)
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("add_to_bucket_detail_button")
                     ) {
                         Icon(Icons.Default.AddShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -170,17 +197,23 @@ fun ProductDetailScreen(
                     // Order Now Button (Instant Checkout)
                     Button(
                         onClick = { showCheckoutDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
+                        enabled = !isOutOfStock,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GoldAccent,
+                            contentColor = Color.Black,
+                            disabledContainerColor = Color.Gray.copy(alpha = 0.3f),
+                            disabledContentColor = Color.DarkGray
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp),
                         modifier = Modifier
                             .weight(1.3f)
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("order_now_detail_button")
                     ) {
                         Icon(Icons.Default.FlashOn, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Order Now", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
+                        Text(if (isOutOfStock) "Sold Out" else "Order Now", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
@@ -194,7 +227,6 @@ fun ProductDetailScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             // Hero Image Gallery Display (Carousel with Zoom/Expand)
-            val pagerState = rememberPagerState(pageCount = { product.imageUrls.size.coerceAtLeast(1) })
 
             Box(
                 modifier = Modifier
@@ -251,6 +283,32 @@ fun ProductDetailScreen(
                         .testTag("expand_image_button")
                 ) {
                     Icon(Icons.Default.Fullscreen, contentDescription = "Expand Image", tint = Color.White)
+                }
+
+                // Recently Listed (New 24h) Badge
+                val isRecentlyListed = remember(product.createdAt) {
+                    val diff = System.currentTimeMillis() - product.createdAt
+                    diff in 0L..(24 * 60 * 60 * 1000L)
+                }
+
+                if (isRecentlyListed) {
+                    Surface(
+                        color = Color(0xFFFF3D00),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                            .testTag("detail_new_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("NEW LISTING", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
                 }
 
                 // Category Tag (Bottom Left)
@@ -313,7 +371,12 @@ fun ProductDetailScreen(
                                     width = if (isSelected) 2.dp else 1.dp,
                                     color = if (isSelected) EmeraldPrimary else Color.LightGray.copy(0.5f),
                                     shape = RoundedCornerShape(10.dp)
-                                ),
+                                )
+                                .clickable {
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(idx)
+                                    }
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             AsyncImage(
@@ -334,23 +397,33 @@ fun ProductDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${product.price.toInt()} ${product.currency}",
+                        text = CurrencyFormatter.formatPrice(product.price, preferredCurrency, product.currency),
                         color = EmeraldPrimary,
                         fontSize = 28.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     Surface(
-                        color = OnlineGreen.copy(0.15f),
+                        color = if (isOutOfStock) Color(0xFFFEE2E2) else OnlineGreen.copy(0.15f),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(OnlineGreen))
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isOutOfStock) Color(0xFFDC2626) else OnlineGreen)
+                            )
                             Spacer(modifier = Modifier.width(5.dp))
-                            Text("In Stock (${product.stockCount} left)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OnlineGreen)
+                            Text(
+                                text = if (isOutOfStock) "Sold Out" else "In Stock (${product.stockCount} left)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isOutOfStock) Color(0xFFB91C1C) else OnlineGreen
+                            )
                         }
                     }
                 }
@@ -418,7 +491,7 @@ fun ProductDetailScreen(
 
                         if (selectedQuantity > 1) {
                             Text(
-                                text = "Subtotal: ${(product.price * selectedQuantity).toInt()} ${product.currency}",
+                                text = "Subtotal: ${CurrencyFormatter.formatPrice(product.price * selectedQuantity, preferredCurrency, product.currency)}",
                                 color = EmeraldPrimary,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 13.sp
@@ -439,7 +512,7 @@ fun ProductDetailScreen(
 
                     Icon(Icons.Default.Star, contentDescription = null, tint = GoldLight, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "${product.rating} (${product.reviewCount + customReviews.size} reviews)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(text = "${product.rating} ($totalReviewsCount reviews)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
 
                 if (orderSuccessNotice != null) {
@@ -495,7 +568,7 @@ fun ProductDetailScreen(
                     Tab(
                         selected = selectedTab == ProductDetailTab.REVIEWS,
                         onClick = { selectedTab = ProductDetailTab.REVIEWS },
-                        text = { Text("Reviews (${product.reviewCount + customReviews.size})", fontWeight = FontWeight.Bold) }
+                        text = { Text("Reviews ($totalReviewsCount)", fontWeight = FontWeight.Bold) }
                     )
                 }
 
@@ -562,24 +635,112 @@ fun ProductDetailScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row {
-                                        repeat(5) {
-                                            Icon(Icons.Default.Star, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
+                                        val roundedStars = product.rating.toInt().coerceIn(1, 5)
+                                        repeat(5) { i ->
+                                            Icon(
+                                                imageVector = if (i < roundedStars) Icons.Default.Star else Icons.Default.StarBorder,
+                                                contentDescription = null,
+                                                tint = GoldLight,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
-                                    Text("Based on ${product.reviewCount + customReviews.size} ratings", fontSize = 11.sp, color = TextSecondaryLight)
+                                    Text("Based on $totalReviewsCount ratings", fontSize = 11.sp, color = TextSecondaryLight)
                                 }
 
                                 OutlinedButton(
                                     onClick = { showReviewDialog = true },
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.height(32.dp)
+                                    modifier = Modifier.height(32.dp).testTag("write_review_button")
                                 ) {
                                     Text("Write Review", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
 
-                            customReviews.forEach { (reviewer, text) ->
+                            // 1. Display Dedicated ProductReviews (product_reviews table)
+                            dedicatedReviews.forEach { review ->
+                                val rStars = review.rating
+                                val buyer = if (review.userName.isNotBlank()) review.userName else "Verified Buyer"
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("$buyer • Verified Buyer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Spacer(modifier = Modifier.weight(1f))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                repeat(5) { i ->
+                                                    Icon(
+                                                        imageVector = if (i < rStars) Icons.Default.Star else Icons.Default.StarBorder,
+                                                        contentDescription = null,
+                                                        tint = GoldLight,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("$rStars.0", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        if (review.comment.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text("“${review.comment}”", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2. Display Order Reviews (Legacy/fallback)
+                            productReviews.forEach { review ->
+                                val rStars = review.rating ?: 5
+                                val buyer = if (review.buyerName.isNotBlank()) review.buyerName else "Verified Buyer"
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("$buyer • Verified Buyer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Spacer(modifier = Modifier.weight(1f))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                repeat(5) { i ->
+                                                    Icon(
+                                                        imageVector = if (i < rStars) Icons.Default.Star else Icons.Default.StarBorder,
+                                                        contentDescription = null,
+                                                        tint = GoldLight,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("$rStars.0", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        if (!review.reviewComment.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text("“${review.reviewComment}”", fontSize = 12.sp)
+                                        }
+                                        if (!review.sellerResponse.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    "Seller Response: “${review.sellerResponse}”",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.padding(6.dp),
+                                                    color = EmeraldPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2. Display In-Memory Custom Reviews
+                            customReviews.forEach { (reviewer, rStars, text) ->
                                 Card(
                                     shape = RoundedCornerShape(12.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -588,8 +749,18 @@ fun ProductDetailScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text("$reviewer • Verified Buyer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                             Spacer(modifier = Modifier.weight(1f))
-                                            Icon(Icons.Default.Star, contentDescription = null, tint = GoldLight, modifier = Modifier.size(12.dp))
-                                            Text("5.0", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                repeat(5) { i ->
+                                                    Icon(
+                                                        imageVector = if (i < rStars) Icons.Default.Star else Icons.Default.StarBorder,
+                                                        contentDescription = null,
+                                                        tint = GoldLight,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("$rStars.0", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text("“$text”", fontSize = 12.sp)
@@ -597,14 +768,24 @@ fun ProductDetailScreen(
                                 }
                             }
 
-                            Card(
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text("Gérard M. • Verified Buyer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text("“Excellent product condition and fast response on Yaga Chat! Handled payment via Lumicash smoothly.”", fontSize = 12.sp)
+                            // 3. Real empty state when no reviews exist
+                            if (dedicatedReviews.isEmpty() && productReviews.isEmpty() && customReviews.isEmpty()) {
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.RateReview, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(20.dp))
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "No reviews yet. Be the first to review '${product.title}'!",
+                                            fontSize = 12.sp,
+                                            color = TextSecondaryLight
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -688,8 +869,9 @@ fun ProductDetailScreen(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     if (product.imageUrls.isNotEmpty()) {
+                        val activeImage = product.imageUrls.getOrNull(pagerState.currentPage) ?: product.imageUrls.firstOrNull()
                         AsyncImage(
-                            model = product.imageUrls.firstOrNull(),
+                            model = activeImage,
                             contentDescription = product.title,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Fit
@@ -715,22 +897,46 @@ fun ProductDetailScreen(
     // Write Review Dialog
     if (showReviewDialog) {
         var reviewText by remember { mutableStateOf("") }
+        var selectedStars by remember { mutableIntStateOf(5) }
         AlertDialog(
             onDismissRequest = { showReviewDialog = false },
             title = { Text("Write a Product Review", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Share your experience with '${product.title}'", fontSize = 12.sp)
-                    Row {
-                        repeat(5) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = GoldLight, modifier = Modifier.size(24.dp))
+
+                    Text("Select Rating Stars:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        for (starIndex in 1..5) {
+                            IconButton(
+                                onClick = { selectedStars = starIndex },
+                                modifier = Modifier.size(36.dp).testTag("star_select_$starIndex")
+                            ) {
+                                Icon(
+                                    imageVector = if (starIndex <= selectedStars) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = "$starIndex Stars",
+                                    tint = if (starIndex <= selectedStars) GoldAccent else Color.Gray,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "$selectedStars / 5",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = GoldAccent
+                        )
                     }
+
                     OutlinedTextField(
                         value = reviewText,
                         onValueChange = { reviewText = it },
-                        placeholder = { Text("Quality, delivery speed, seller communication...") },
-                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Quality, condition, delivery speed, seller friendliness...") },
+                        modifier = Modifier.fillMaxWidth().testTag("review_comment_input"),
                         minLines = 3
                     )
                 }
@@ -739,8 +945,9 @@ fun ProductDetailScreen(
                 Button(
                     onClick = {
                         if (reviewText.isNotBlank()) {
-                            customReviews.add("You" to reviewText)
-                            orderSuccessNotice = "Thank you! Your product review has been submitted."
+                            onSubmitReview?.invoke(selectedStars, reviewText)
+                            customReviews.add(Triple("You", selectedStars, reviewText))
+                            orderSuccessNotice = "Thank you! Your $selectedStars-star product review has been submitted and saved to database."
                         }
                         showReviewDialog = false
                     },
@@ -761,7 +968,29 @@ fun ProductDetailScreen(
     if (showCheckoutDialog) {
         OrderCheckoutDialog(
             product = product,
+            initialQuantity = selectedQuantity,
+            preferredCurrency = preferredCurrency,
+            defaultRegion = defaultRegion,
             onDismiss = { showCheckoutDialog = false },
+            onCheckCheckoutReadiness = onCheckCheckoutReadiness,
+            onVerifyAndSubmitOrder = if (onVerifyAndSubmitOrder != null) {
+                { qty, delivMethod, address, payment, providerId, payerPhone, paymentRef, notes ->
+                    val res = onVerifyAndSubmitOrder.invoke(
+                        qty,
+                        delivMethod,
+                        address,
+                        payment,
+                        providerId,
+                        payerPhone,
+                        paymentRef,
+                        notes
+                    )
+                    if (res.isSuccess) {
+                        orderSuccessNotice = "Verified order confirmed & synced! Seller ${product.sellerName} notified."
+                    }
+                    res
+                }
+            } else null,
             onConfirmOrder = { qty, address, payment, notes ->
                 onPlaceOrder(qty, address, payment, notes)
                 orderSuccessNotice = "Order placed & synced! Seller ${product.sellerName} notified."

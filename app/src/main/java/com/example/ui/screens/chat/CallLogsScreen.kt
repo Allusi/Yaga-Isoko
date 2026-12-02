@@ -235,10 +235,10 @@ fun CallLogCard(
                         text = buildString {
                             append(if (isVideo) "Video call" else "Voice call")
                             append(" • ")
-                            if (isMissed) {
-                                append("Missed")
-                            } else {
-                                append(formatDuration(log.durationSeconds))
+                            when {
+                                isMissed -> append("Missed")
+                                log.direction == "OUTGOING" && log.durationSeconds <= 0 -> append("No answer")
+                                else -> append(formatDuration(log.durationSeconds))
                             }
                         },
                         fontSize = 12.sp,

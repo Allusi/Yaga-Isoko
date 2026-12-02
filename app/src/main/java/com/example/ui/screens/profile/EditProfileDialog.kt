@@ -46,12 +46,7 @@ fun EditProfileDialog(
         location: String,
         bio: String,
         avatarUrl: String,
-        imageBytes: ByteArray?,
-        accountType: String,
-        businessName: String,
-        businessCategory: String,
-        businessAddress: String,
-        businessHours: String
+        imageBytes: ByteArray?
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -60,12 +55,6 @@ fun EditProfileDialog(
     var location by remember { mutableStateOf(user?.location ?: "Bujumbura, Burundi") }
     var bio by remember { mutableStateOf(user?.bio ?: "") }
     var avatarUrl by remember { mutableStateOf(user?.avatarUrl ?: "") }
-    var accountType by remember { mutableStateOf(user?.accountType ?: "PERSONAL") }
-
-    var businessName by remember { mutableStateOf(user?.businessName ?: "") }
-    var businessCategory by remember { mutableStateOf(user?.businessCategory ?: "") }
-    var businessAddress by remember { mutableStateOf(user?.businessAddress ?: "") }
-    var businessHours by remember { mutableStateOf(user?.businessHours ?: "") }
 
     val context = LocalContext.current
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
@@ -341,120 +330,6 @@ fun EditProfileDialog(
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
-
-                    // Account Type selector
-                    Text(
-                        text = "Account Mode",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = LightGreenPrimary
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FilterChip(
-                            selected = accountType == "PERSONAL",
-                            onClick = { accountType = "PERSONAL" },
-                            label = { Text("Personal") },
-                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilterChip(
-                            selected = accountType == "BUSINESS",
-                            onClick = { accountType = "BUSINESS" },
-                            label = { Text("Business") },
-                            leadingIcon = { Icon(Icons.Default.Storefront, contentDescription = null) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    if (accountType == "BUSINESS") {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "Business / Store Information",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GoldAccent
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = businessName,
-                            onValueChange = { businessName = it },
-                            label = { Text("Business / Store Name") },
-                            leadingIcon = { Icon(Icons.Default.Storefront, contentDescription = null, tint = GoldAccent) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color(0xFF0F172A),
-                                unfocusedTextColor = Color(0xFF0F172A),
-                                focusedContainerColor = Color.White,
-                                unfocusedContainerColor = Color.White,
-                                focusedBorderColor = GoldAccent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = businessCategory,
-                            onValueChange = { businessCategory = it },
-                            label = { Text("Category (e.g., Electronics, Coffee)") },
-                            leadingIcon = { Icon(Icons.Default.Category, contentDescription = null, tint = GoldAccent) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color(0xFF0F172A),
-                                unfocusedTextColor = Color(0xFF0F172A),
-                                focusedContainerColor = Color.White,
-                                unfocusedContainerColor = Color.White,
-                                focusedBorderColor = GoldAccent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = businessAddress,
-                            onValueChange = { businessAddress = it },
-                            label = { Text("Store Location Address") },
-                            leadingIcon = { Icon(Icons.Default.Place, contentDescription = null, tint = GoldAccent) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color(0xFF0F172A),
-                                unfocusedTextColor = Color(0xFF0F172A),
-                                focusedContainerColor = Color.White,
-                                unfocusedContainerColor = Color.White,
-                                focusedBorderColor = GoldAccent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = businessHours,
-                            onValueChange = { businessHours = it },
-                            label = { Text("Business Working Hours") },
-                            leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, tint = GoldAccent) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color(0xFF0F172A),
-                                unfocusedTextColor = Color(0xFF0F172A),
-                                focusedContainerColor = Color.White,
-                                unfocusedContainerColor = Color.White,
-                                focusedBorderColor = GoldAccent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                 }
 
                 if (profileSyncStatus != null) {
@@ -545,12 +420,7 @@ fun EditProfileDialog(
                                 location,
                                 bio,
                                 avatarUrl,
-                                imageBytes,
-                                accountType,
-                                businessName,
-                                businessCategory,
-                                businessAddress,
-                                businessHours
+                                imageBytes
                             )
                         },
                         enabled = profileSyncStatus != "SYNCING",
