@@ -36,6 +36,7 @@ import com.example.ui.screens.chat.CallLogsScreen
 import com.example.ui.screens.chat.ActiveCallScreen
 import com.example.ui.screens.chat.OrderHandlingScreen
 import com.example.ui.screens.marketplace.CreateListingDialog
+import com.example.ui.screens.marketplace.CreateSellerProfileDialog
 import com.example.ui.screens.marketplace.EditListingDialog
 import com.example.ui.screens.marketplace.MarketplaceScreen
 import com.example.ui.screens.marketplace.ProductDetailScreen
@@ -65,6 +66,7 @@ fun YagaApp(
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val onboardingStep by viewModel.onboardingStep.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val sellerProfile by viewModel.sellerProfile.collectAsStateWithLifecycle()
     val friendRequests by viewModel.friendRequests.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
@@ -80,6 +82,7 @@ fun YagaApp(
     val selectedStory by viewModel.selectedStory.collectAsStateWithLifecycle()
 
     val showCreateProduct by viewModel.showCreateProductDialog.collectAsStateWithLifecycle()
+    val showCreateSellerProfile by viewModel.showCreateSellerProfileDialog.collectAsStateWithLifecycle()
     val showCreateStory by viewModel.showCreateStoryDialog.collectAsStateWithLifecycle()
     val showCreateGroup by viewModel.showCreateGroupDialog.collectAsStateWithLifecycle()
     val showYagaAi by viewModel.showYagaAiScreen.collectAsStateWithLifecycle()
@@ -137,6 +140,7 @@ fun YagaApp(
                 activeCall != null ||
                 selectedStory != null ||
                 showCreateProduct ||
+                showCreateSellerProfile ||
                 showCreateStory ||
                 showCreateGroup ||
                 showYagaAi ||
@@ -448,7 +452,11 @@ fun YagaApp(
                             onRemoveFromCart = { prodId -> viewModel.removeFromCart(prodId) },
                             onClearCart = { viewModel.clearCart() },
                             preferredCurrency = currency,
-                            preferredRegion = region
+                            preferredRegion = region,
+                            currentUser = currentUser,
+                            sellerProfile = sellerProfile,
+                            onOpenCreateSellerProfile = { viewModel.toggleCreateSellerProfileDialog(true) },
+                            onOpenSellerDashboard = { viewModel.toggleSellerDashboard(true) }
                         )
 
                         2 -> UpdatesScreen(
@@ -468,10 +476,12 @@ fun YagaApp(
 
                         3 -> ProfileScreen(
                             user = currentUser,
+                            sellerProfile = sellerProfile,
                             onTogglePrivacy = { setting -> viewModel.togglePrivacySetting(setting) },
                             onOpenEditProfile = { viewModel.toggleEditProfileDialog(true) },
                             onOpenSettings = { viewModel.toggleSettingsScreen(true) },
                             onOpenSellerDashboard = { viewModel.toggleSellerDashboard(true) },
+                            onOpenCreateSellerProfile = { viewModel.toggleCreateSellerProfileDialog(true) },
                             onOpenMarketplaceListings = { viewModel.selectTab(1) },
                             onOpenMyOrders = {
                                 viewModel.refreshBuyerOrders()
@@ -558,13 +568,14 @@ fun YagaApp(
                     products = products,
                     orders = orders,
                     userProfile = currentUser,
+                    sellerProfile = sellerProfile,
                     allConversations = conversations,
                     onCreateListing = { viewModel.toggleCreateProductDialog(true) },
                     onEditProduct = { product -> viewModel.setEditingProduct(product) },
                     onQuickUpdateStock = { product, newStock, isAvailable ->
                         viewModel.quickUpdateProductStock(product, newStock, isAvailable)
                     },
-                    onEditShopProfile = { viewModel.toggleEditProfileDialog(true) },
+                    onEditShopProfile = { viewModel.toggleCreateSellerProfileDialog(true) },
                     onRespondToReview = { orderId, response -> viewModel.respondToOrderReview(orderId, response) },
                     onUpdateOrderStatus = { orderId, status -> viewModel.updateOrderStatus(orderId, status) },
                     onOrderClick = { order -> 
@@ -580,6 +591,7 @@ fun YagaApp(
                         viewModel.openOrderBuyerChat(order)
                     },
                     preferredCurrency = currency,
+                    onOpenCreateSellerProfile = { viewModel.toggleCreateSellerProfileDialog(true) },
                     onBack = { viewModel.toggleSellerDashboard(false) }
                 )
             }
@@ -747,6 +759,24 @@ fun YagaApp(
                         viewModel.createProduct(title, desc, price, cat, loc, imageUrls, condition, stockCount)
                     },
                     onDismiss = { viewModel.toggleCreateProductDialog(false) }
+                )
+            }
+
+            if (showCreateSellerProfile) {
+                CreateSellerProfileDialog(
+                    existingSellerProfile = sellerProfile,
+                    onSaveSellerProfile = { name, cat, addr, hours, phone, bio, logoBytes ->
+                        viewModel.createSellerProfile(
+                            businessName = name,
+                            businessCategory = cat,
+                            businessAddress = addr,
+                            businessHours = hours,
+                            businessPhone = phone,
+                            businessBio = bio,
+                            storeLogoBytes = logoBytes
+                        )
+                    },
+                    onDismiss = { viewModel.toggleCreateSellerProfileDialog(false) }
                 )
             }
 

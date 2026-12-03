@@ -29,13 +29,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.local.entity.SellerProfileEntity
 import com.example.data.local.entity.UserEntity
+import com.example.data.local.entity.hasActiveStore
 import com.example.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     user: UserEntity?,
+    sellerProfile: SellerProfileEntity? = null,
     onTogglePrivacy: (String) -> Unit,
     onOpenEditProfile: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -43,6 +46,7 @@ fun ProfileScreen(
     onOpenMarketplaceListings: () -> Unit,
     onOpenMyOrders: () -> Unit,
     onResetOnboarding: () -> Unit,
+    onOpenCreateSellerProfile: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -294,30 +298,75 @@ fun ProfileScreen(
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-                    // Seller Hub / My Listings
+                    val isSeller = remember(sellerProfile) { sellerProfile.hasActiveStore() }
+
+                    // Seller Hub / Become a Seller (Independent from personal profile)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
-                            .clickable { onOpenSellerDashboard() }
+                            .clickable {
+                                if (isSeller) {
+                                    onOpenSellerDashboard()
+                                } else {
+                                    onOpenCreateSellerProfile?.invoke() ?: onOpenSellerDashboard()
+                                }
+                            }
                             .testTag("profile_seller_hub_shortcut"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = GoldAccent.copy(alpha = 0.15f),
+                                color = if (isSeller) GoldAccent.copy(alpha = 0.15f) else EmeraldPrimary.copy(alpha = 0.15f),
                                 modifier = Modifier.size(38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.Storefront, contentDescription = null, tint = GoldAccent)
+                                    Icon(
+                                        imageVector = if (isSeller) Icons.Default.Storefront else Icons.Default.AddBusiness,
+                                        contentDescription = null,
+                                        tint = if (isSeller) GoldAccent else EmeraldPrimary
+                                    )
                                 }
                             }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
-                                Text(strings.sellerHubTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(strings.sellerHubSubtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isSeller) (sellerProfile?.storeName?.ifBlank { strings.sellerHubTitle } ?: strings.sellerHubTitle) else "Become an Isoko Seller",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = if (isSeller) GoldAccent.copy(alpha = 0.2f) else EmeraldPrimary.copy(alpha = 0.15f)
+                                    ) {
+                                        Text(
+                                            text = if (isSeller) "STORE" else "GET STARTED",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSeller) GoldAccent else EmeraldPrimary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (isSeller) {
+                                        val cat = sellerProfile?.storeCategory?.takeIf { it.isNotBlank() } ?: "Seller Hub"
+                                        "$cat • Separate Store Profile"
+                                    } else {
+                                        "Create a separate store profile to sell & manage orders"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

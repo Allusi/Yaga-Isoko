@@ -28,10 +28,4 @@ data class UserEntity(
     val chatWallpaperPattern: String = "None"
 )
 
-fun UserEntity?.hasSellerHubProfile(): Boolean {
-    return this != null &&
-        accountType.equals("BUSINESS", ignoreCase = true) &&
-        businessName.trim().isNotBlank()
-}
-
 

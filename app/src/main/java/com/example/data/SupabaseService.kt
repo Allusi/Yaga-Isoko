@@ -7,6 +7,7 @@ import com.example.data.local.entity.MessageEntity
 import com.example.data.local.entity.OrderEntity
 import com.example.data.local.entity.ProductEntity
 import com.example.data.local.entity.ProductReviewEntity
+import com.example.data.local.entity.SellerProfileEntity
 import com.example.data.local.entity.StoryEntity
 import com.example.data.local.entity.UserEntity
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,7 @@ class SupabaseService(
     private val missingStoryColumns = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val missingOrderColumns = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val missingProductColumns = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val missingSellerProfileColumns = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private enum class StoriesQueryMode {
         SNAKE_EXPIRES_AT,
@@ -2967,5 +2969,197 @@ class SupabaseService(
             }
         }
         emptyList()
+    }
+
+    suspend fun syncSellerProfileToSupabase(profile: SellerProfileEntity, forceRetry: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.canAttemptSupabaseCall(forceRetry = forceRetry)) return@withContext false
+
+        fun snakeJson(): String {
+            val obj = JSONObject().apply {
+                put("seller_id", profile.sellerId)
+                put("user_id", profile.userId)
+                put("store_name", profile.storeName)
+                put("store_category", profile.storeCategory)
+                put("store_address", profile.storeAddress)
+                put("store_hours", profile.storeHours)
+                put("store_phone", profile.storePhone)
+                put("store_bio", profile.storeBio)
+                put("store_logo_url", profile.storeLogoUrl)
+                put("verified", profile.verified)
+                put("rating", profile.rating.toDouble())
+                put("total_reviews", profile.totalReviews)
+                put("total_sales", profile.totalSales)
+                put("created_at", formatIsoUtcTimestamp(profile.createdAt))
+                put("updated_at", formatIsoUtcTimestamp(profile.updatedAt))
+            }
+            missingSellerProfileColumns.forEach { obj.remove(it) }
+            return obj.toString()
+        }
+
+        fun camelJson(): String {
+            val obj = JSONObject().apply {
+                put("sellerId", profile.sellerId)
+                put("userId", profile.userId)
+                put("storeName", profile.storeName)
+                put("storeCategory", profile.storeCategory)
+                put("storeAddress", profile.storeAddress)
+                put("storeHours", profile.storeHours)
+                put("storePhone", profile.storePhone)
+                put("storeBio", profile.storeBio)
+                put("storeLogoUrl", profile.storeLogoUrl)
+                put("verified", profile.verified)
+                put("rating", profile.rating.toDouble())
+                put("totalReviews", profile.totalReviews)
+                put("totalSales", profile.totalSales)
+                put("createdAt", formatIsoUtcTimestamp(profile.createdAt))
+                put("updatedAt", formatIsoUtcTimestamp(profile.updatedAt))
+            }
+            missingSellerProfileColumns.forEach { obj.remove(it) }
+            return obj.toString()
+        }
+
+        val baseUrl = "${SupabaseConfig.url.trimEnd('/')}/rest/v1/seller_profiles"
+
+        suspend fun executeCall(urlStr: String, bodyProvider: () -> String, method: String = "POST", addPrefer: Boolean = true): Boolean {
+            if (!SupabaseConfig.canAttemptSupabaseCall(forceRetry = forceRetry)) return false
+            fun buildReq(token: String, bodyStr: String): Request {
+                val reqBuilder = Request.Builder()
+                    .url(urlStr)
+                    .addHeader("apikey", SupabaseConfig.key)
+                    .addHeader("Authorization", "Bearer $token")
+                    .addHeader("Content-Type", "application/json")
+                if (addPrefer) {
+                    reqBuilder.addHeader("Prefer", "resolution=merge-duplicates")
+                }
+                return if (method == "PATCH") {
+                    reqBuilder.patch(bodyStr.toRequestBody(jsonMediaType)).build()
+                } else {
+                    reqBuilder.post(bodyStr.toRequestBody(jsonMediaType)).build()
+                }
+            }
+
+            for (attempt in 0 until 10) {
+                try {
+                    val bodyStr = bodyProvider()
+                    val (respCode, respBody, isSuccessful) = executeWithAuthRetry(allowAnonFallback = true) { tokenToUse ->
+                        buildReq(tokenToUse, bodyStr)
+                    }.use { response ->
+                        SupabaseConfig.recordSupabaseSuccess()
+                        val code = response.code
+                        val body = response.body?.string().orEmpty()
+                        Triple(code, body, response.isSuccessful || code in 200..299)
+                    }
+                    Log.d("SupabaseService", "syncSellerProfileToSupabase [$method $urlStr] [$respCode]: $respBody")
+
+                    if (isSuccessful) return true
+                    if (respCode == 400) {
+                        val missingCol = extractMissingColumnName(respBody)
+                        if (!missingCol.isNullOrBlank() && missingSellerProfileColumns.add(missingCol)) {
+                            continue
+                        }
+                    }
+                    return false
+                } catch (e: Exception) {
+                    SupabaseConfig.logErrorOrNetworkWarning("SupabaseService", "syncing seller profile to Supabase", e)
+                    return false
+                }
+            }
+            return false
+        }
+
+        val encId = java.net.URLEncoder.encode(profile.sellerId, "UTF-8")
+        val encUserId = java.net.URLEncoder.encode(profile.userId, "UTF-8")
+        if (executeCall("$baseUrl?on_conflict=seller_id", ::snakeJson)) return@withContext true
+        if (executeCall("$baseUrl?on_conflict=user_id", ::snakeJson)) return@withContext true
+        if (executeCall("$baseUrl?on_conflict=sellerId", ::camelJson)) return@withContext true
+        if (executeCall("$baseUrl?on_conflict=userId", ::camelJson)) return@withContext true
+        if (executeCall("$baseUrl?on_conflict=id", ::snakeJson)) return@withContext true
+        if (executeCall(baseUrl, ::snakeJson, addPrefer = false)) return@withContext true
+        if (executeCall(baseUrl, ::camelJson, addPrefer = false)) return@withContext true
+        if (executeCall("$baseUrl?seller_id=eq.$encId", ::snakeJson, method = "PATCH", addPrefer = false)) return@withContext true
+        if (executeCall("$baseUrl?user_id=eq.$encUserId", ::snakeJson, method = "PATCH", addPrefer = false)) return@withContext true
+        if (executeCall("$baseUrl?sellerId=eq.$encId", ::camelJson, method = "PATCH", addPrefer = false)) return@withContext true
+        return@withContext executeCall("$baseUrl?userId=eq.$encUserId", ::camelJson, method = "PATCH", addPrefer = false)
+    }
+
+    suspend fun deleteSellerProfileFromSupabase(userId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.canAttemptSupabaseCall() || userId.isBlank()) return@withContext false
+        val enc = java.net.URLEncoder.encode(userId, "UTF-8")
+        val endpoints = listOf(
+            "${SupabaseConfig.url.trimEnd('/')}/rest/v1/seller_profiles?user_id=eq.$enc",
+            "${SupabaseConfig.url.trimEnd('/')}/rest/v1/seller_profiles?userId=eq.$enc",
+            "${SupabaseConfig.url.trimEnd('/')}/rest/v1/seller_profiles?seller_id=eq.$enc"
+        )
+        for (url in endpoints) {
+            try {
+                executeWithAuthRetry(allowAnonFallback = false) { token ->
+                    Request.Builder()
+                        .url(url)
+                        .delete()
+                        .addHeader("apikey", SupabaseConfig.key)
+                        .addHeader("Authorization", "Bearer $token")
+                        .build()
+                }.use { resp ->
+                    if (resp.isSuccessful) return@withContext true
+                }
+            } catch (_: Exception) {
+            }
+        }
+        false
+    }
+
+    suspend fun fetchSellerProfileFromSupabase(userId: String): SellerProfileEntity? = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.canAttemptSupabaseCall() || userId.isBlank()) return@withContext null
+        val enc = java.net.URLEncoder.encode(userId, "UTF-8")
+        val endpoints = listOf(
+            "${SupabaseConfig.url.trimEnd('/')}/rest/v1/seller_profiles?or=(user_id.eq.$enc,seller_id.eq.$enc)&select=*",
+            "${SupabaseConfig.url.trimEnd('/')}/rest/v1/seller_profiles?or=(userId.eq.$enc,sellerId.eq.$enc)&select=*",
+            "${SupabaseConfig.url.trimEnd('/')}/rest/v1/seller_profiles?user_id=eq.$enc&select=*",
+            "${SupabaseConfig.url.trimEnd('/')}/rest/v1/seller_profiles?userId=eq.$enc&select=*"
+        )
+
+        for (url in endpoints) {
+            try {
+                val resp = executeWithAuthRetry(allowAnonFallback = true) { token ->
+                    Request.Builder()
+                        .url(url)
+                        .addHeader("apikey", SupabaseConfig.key)
+                        .addHeader("Authorization", "Bearer $token")
+                        .build()
+                }
+                resp.use { response ->
+                    if (response.isSuccessful) {
+                        val body = response.body?.string().orEmpty()
+                        val array = org.json.JSONArray(body)
+                        if (array.length() > 0) {
+                            val obj = array.getJSONObject(0)
+                            val sellerId = obj.optString("seller_id", obj.optString("sellerId", obj.optString("id", userId)))
+                            val uId = obj.optString("user_id", obj.optString("userId", userId))
+                            val storeName = obj.optString("store_name", obj.optString("storeName", obj.optString("business_name", obj.optString("businessName", ""))))
+                            if (storeName.isNotBlank()) {
+                                return@withContext SellerProfileEntity(
+                                    sellerId = sellerId,
+                                    userId = uId,
+                                    storeName = storeName,
+                                    storeCategory = obj.optString("store_category", obj.optString("storeCategory", "General Store")),
+                                    storeAddress = obj.optString("store_address", obj.optString("storeAddress", "Bujumbura, Burundi")),
+                                    storeHours = obj.optString("store_hours", obj.optString("storeHours", "Mon - Sat: 8:00 AM - 6:00 PM")),
+                                    storePhone = obj.optString("store_phone", obj.optString("storePhone", "")),
+                                    storeBio = obj.optString("store_bio", obj.optString("storeBio", "")),
+                                    storeLogoUrl = obj.optString("store_logo_url", obj.optString("storeLogoUrl", "")),
+                                    verified = obj.optBoolean("verified", true),
+                                    rating = obj.optDouble("rating", 5.0).toFloat(),
+                                    totalReviews = obj.optInt("total_reviews", obj.optInt("totalReviews", 0)),
+                                    totalSales = obj.optInt("total_sales", obj.optInt("totalSales", 0))
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // Try next endpoint
+            }
+        }
+        return@withContext null
     }
 }

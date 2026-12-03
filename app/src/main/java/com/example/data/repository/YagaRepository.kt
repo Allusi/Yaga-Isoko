@@ -135,6 +135,41 @@ class YagaRepository(
         supabaseService.syncUserToSupabase(updatedUser)
     }
 
+    fun getSellerProfileFlow(userId: String): Flow<SellerProfileEntity?> {
+        return db.sellerProfileDao().getSellerProfileFlow(userId)
+    }
+
+    suspend fun getSellerProfileDirect(userId: String): SellerProfileEntity? = withContext(Dispatchers.IO) {
+        return@withContext db.sellerProfileDao().getSellerProfileDirect(userId)
+    }
+
+    suspend fun saveSellerProfile(profile: SellerProfileEntity) = withContext(Dispatchers.IO) {
+        db.sellerProfileDao().insertOrUpdate(profile)
+    }
+
+    suspend fun syncSellerProfileToSupabase(profile: SellerProfileEntity, forceRetry: Boolean = false): Boolean {
+        return supabaseService.syncSellerProfileToSupabase(profile, forceRetry = forceRetry)
+    }
+
+    suspend fun uploadStoreLogoToSupabase(userId: String, bytes: ByteArray, mimeType: String = "image/jpeg"): String? {
+        val path = "store_logo_${userId}_${System.currentTimeMillis()}.jpg"
+        return supabaseService.uploadToStorageBucket("media_uploads", path, bytes, mimeType)
+            ?: supabaseService.uploadToStorageBucket("avatars", path, bytes, mimeType)
+    }
+
+    suspend fun fetchSellerProfileAndSync(userId: String): SellerProfileEntity? = withContext(Dispatchers.IO) {
+        try {
+            val remote = supabaseService.fetchSellerProfileFromSupabase(userId)
+            if (remote != null) {
+                db.sellerProfileDao().insertOrUpdate(remote)
+                return@withContext remote
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("YagaRepository", "Error fetching seller profile from Supabase: ${e.message}")
+        }
+        return@withContext db.sellerProfileDao().getSellerProfileDirect(userId)
+    }
+
     suspend fun signUpWithSupabaseAuth(
         email: String,
         pass: String,
@@ -203,6 +238,7 @@ class YagaRepository(
         stopRealtimeSync()
         try {
             kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                supabaseService.deleteSellerProfileFromSupabase(userId)
                 supabaseService.deleteUserFromSupabase(userId)
             }
         } catch (e: Exception) {
@@ -1736,11 +1772,15 @@ class YagaRepository(
             }
         }
 
+        val sellerProfile = user?.userId?.let { db.sellerProfileDao().getSellerProfileDirect(it) }
+        val sName = sellerProfile?.storeName?.takeIf { it.isNotBlank() } ?: (user?.name ?: "Verified Seller")
+        val sPhone = sellerProfile?.storePhone?.takeIf { it.isNotBlank() } ?: (user?.phone ?: "+257 79 123 456")
+
         val prod = ProductEntity(
             productId = "prod_" + System.currentTimeMillis(),
             sellerId = user?.userId ?: "usr_self_101",
-            sellerName = user?.name ?: "Verified Seller",
-            sellerPhone = user?.phone ?: "+257 79 123 456",
+            sellerName = sName,
+            sellerPhone = sPhone,
             title = title,
             description = description,
             price = price,

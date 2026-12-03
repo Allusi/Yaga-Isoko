@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.PaymentGatewayHealth
 import com.example.data.local.entity.ProductEntity
+import com.example.data.local.entity.SellerProfileEntity
+import com.example.data.local.entity.UserEntity
+import com.example.data.local.entity.hasActiveStore
 import com.example.ui.components.OrderCheckoutDialog
 import com.example.ui.theme.*
 import com.example.util.CurrencyFormatter
@@ -116,9 +119,14 @@ fun MarketplaceScreen(
     onClearCart: (() -> Unit)? = null,
     preferredCurrency: String = "BIF",
     preferredRegion: String = "Bujumbura",
+    currentUser: UserEntity? = null,
+    sellerProfile: SellerProfileEntity? = null,
+    onOpenCreateSellerProfile: (() -> Unit)? = null,
+    onOpenSellerDashboard: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val hasSellerProfile = remember(sellerProfile) { sellerProfile.hasActiveStore() }
     val categories = listOf(
         "ALL",
         "FAVORITES",
@@ -310,6 +318,19 @@ fun MarketplaceScreen(
                     }
                 },
                 actions = {
+                    if (hasSellerProfile && onOpenSellerDashboard != null) {
+                        IconButton(
+                            onClick = onOpenSellerDashboard,
+                            modifier = Modifier.testTag("open_seller_hub_header_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Storefront,
+                                contentDescription = "Seller Hub",
+                                tint = EmeraldPrimary
+                            )
+                        }
+                    }
+
                     if (onOpenMyOrders != null) {
                         IconButton(
                             onClick = onOpenMyOrders,
@@ -364,15 +385,17 @@ fun MarketplaceScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onCreateListing,
-                containerColor = EmeraldPrimary,
-                contentColor = Color.White,
-                shape = RoundedCornerShape(16.dp),
-                icon = { Icon(Icons.Default.AddBusiness, contentDescription = null) },
-                text = { Text("Sell", fontWeight = FontWeight.Bold) },
-                modifier = Modifier.testTag("sell_item_fab")
-            )
+            if (hasSellerProfile) {
+                ExtendedFloatingActionButton(
+                    onClick = onCreateListing,
+                    containerColor = EmeraldPrimary,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(16.dp),
+                    icon = { Icon(Icons.Default.AddBusiness, contentDescription = null) },
+                    text = { Text("Sell", fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("sell_item_fab")
+                )
+            }
         },
         modifier = modifier
     ) { innerPadding ->
@@ -619,6 +642,78 @@ fun MarketplaceScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (!hasSellerProfile && onOpenCreateSellerProfile != null) {
+                    item(key = "become_seller_promo_card") {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clickable { onOpenCreateSellerProfile() }
+                                .testTag("become_seller_promo_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = GoldAccent.copy(alpha = 0.2f),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Storefront,
+                                            contentDescription = null,
+                                            tint = Color(0xFF92400E),
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = "Become an Isoko Seller",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 14.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = GoldAccent
+                                        ) {
+                                            Text(
+                                                text = "FREE",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.Black,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Create your Seller Hub profile to unlock the Sell button and manage orders.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ArrowForwardIos,
+                                    contentDescription = null,
+                                    tint = EmeraldPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
                         }
                     }

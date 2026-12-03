@@ -6,8 +6,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -17,19 +19,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.OrderEntity
 import com.example.data.local.entity.ProductEntity
+import com.example.data.local.entity.SellerProfileEntity
 import com.example.data.local.entity.UserEntity
+import com.example.data.local.entity.hasActiveStore
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
@@ -42,6 +48,7 @@ fun SellerDashboardScreen(
     products: List<ProductEntity>,
     orders: List<OrderEntity>,
     userProfile: UserEntity?,
+    sellerProfile: SellerProfileEntity? = null,
     allConversations: List<ConversationEntity>,
     onCreateListing: () -> Unit,
     onEditProduct: (ProductEntity) -> Unit,
@@ -56,11 +63,207 @@ fun SellerDashboardScreen(
         onSelectConversation("conv_order_${order.productId}_${order.buyerId}")
     },
     preferredCurrency: String = "BIF",
+    onOpenCreateSellerProfile: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val isRegisteredSeller = remember(sellerProfile) { sellerProfile.hasActiveStore() }
+
+    if (!isRegisteredSeller) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Seller Hub", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            },
+            modifier = modifier
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    modifier = Modifier.size(90.dp),
+                    color = Color.Transparent
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(GoldAccent, EmeraldPrimary)
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Storefront,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(46.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = "Seller Hub Registration Required",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "To publish marketplace listings, manage buyer orders, and chat with customers on Isoko, you need to create your store profile first.",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 20.sp
+                )
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = "Seller Privileges & Tools",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = EmeraldPrimary.copy(alpha = 0.15f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.PostAdd, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Column {
+                                Text("Publish & Edit Listings", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text("Multi-photo cover galleries, smart BIF pricing & conditions", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = GoldAccent.copy(alpha = 0.2f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.LocalShipping, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Column {
+                                Text("Live Order Dispatch", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text("Track payments, dispatch orders & coordinate delivery", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = EmeraldPrimary.copy(alpha = 0.15f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Verified, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Column {
+                                Text("Verified Merchant Badge", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text("Gain buyer trust across Burundi with dedicated ratings", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                Button(
+                    onClick = {
+                        if (onOpenCreateSellerProfile != null) {
+                            onOpenCreateSellerProfile()
+                        } else {
+                            onEditShopProfile?.invoke()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("create_seller_hub_profile_gate_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Default.AddBusiness, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Create Seller Hub Profile",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Back to Isoko Marketplace")
+                }
+            }
+        }
+        return
+    }
+
     val sellerId = userProfile?.userId ?: ""
     val myProducts = remember(products, sellerId) { products.filter { it.sellerId == sellerId } }
     val myOrders = remember(orders, sellerId) { orders.filter { it.sellerId == sellerId } }
@@ -208,7 +411,7 @@ fun SellerDashboardScreen(
                             }
                         }
                         Text(
-                            text = userProfile?.name ?: "Verified Merchant",
+                            text = sellerProfile?.storeName?.ifBlank { "Verified Store" } ?: "Verified Store",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -472,6 +675,7 @@ fun SellerDashboardScreen(
                     onSelectConversation = onSelectConversation
                 )
                 4 -> shopProfileTabItems(
+                    sellerProfile = sellerProfile,
                     userProfile = userProfile,
                     sellerProductsCount = myProducts.size,
                     completedOrdersCount = activeRevenueOrders.size,

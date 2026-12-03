@@ -35,6 +35,7 @@ import coil.compose.AsyncImage
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.OrderEntity
 import com.example.data.local.entity.ProductEntity
+import com.example.data.local.entity.SellerProfileEntity
 import com.example.data.local.entity.UserEntity
 import com.example.ui.theme.*
 import java.util.Locale
@@ -523,13 +524,22 @@ fun LazyListScope.chatsTabItems(
 }
 
 fun LazyListScope.shopProfileTabItems(
+    sellerProfile: SellerProfileEntity?,
     userProfile: UserEntity?,
     sellerProductsCount: Int,
     completedOrdersCount: Int,
     avgRating: Double?,
     onEditShopProfile: (() -> Unit)?
 ) {
-    if (userProfile == null) return
+    val activeStoreName = sellerProfile?.storeName?.takeIf { it.isNotBlank() } ?: return
+    val activeLogoUrl = sellerProfile.storeLogoUrl
+    val activeBio = sellerProfile.storeBio.ifBlank { "Welcome to our store on Yaga Isoko! We provide quality items with speedy delivery." }
+    val activePhone = sellerProfile.storePhone.ifBlank { "+257 69 00 00 00" }
+    val activeAddress = sellerProfile.storeAddress.ifBlank { "Bujumbura, Burundi" }
+    val activeHours = sellerProfile.storeHours.ifBlank { "Mon - Sat: 8:00 AM - 6:00 PM" }
+    val activeCategory = sellerProfile.storeCategory.ifBlank { "General Store" }
+    val activeSellerId = sellerProfile.sellerId.ifBlank { userProfile?.userId ?: "" }
+
     item(key = "shop_profile_card") {
         val context = LocalContext.current
         val clipboardManager = LocalClipboardManager.current
@@ -563,10 +573,10 @@ fun LazyListScope.shopProfileTabItems(
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            if (userProfile.avatarUrl.isNotEmpty()) {
+                            if (activeLogoUrl.isNotEmpty()) {
                                 AsyncImage(
-                                    model = userProfile.avatarUrl,
-                                    contentDescription = "Avatar",
+                                    model = activeLogoUrl,
+                                    contentDescription = "Store Logo",
                                     modifier = Modifier
                                         .size(80.dp)
                                         .clip(CircleShape)
@@ -597,11 +607,11 @@ fun LazyListScope.shopProfileTabItems(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = userProfile.name,
+                                        text = activeStoreName,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 18.sp
                                     )
-                                    if (userProfile.verified) {
+                                    if (sellerProfile.verified) {
                                         Icon(
                                             Icons.Default.Verified,
                                             contentDescription = "Verified",
@@ -612,7 +622,7 @@ fun LazyListScope.shopProfileTabItems(
                                 }
 
                                 Text(
-                                    text = "$sellerProductsCount listings • $completedOrdersCount fulfilled orders",
+                                    text = "$activeCategory • $sellerProductsCount listings • $completedOrdersCount orders",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 13.sp
                                 )
@@ -630,7 +640,7 @@ fun LazyListScope.shopProfileTabItems(
                                 color = EmeraldContainer
                             ) {
                                 Text(
-                                    text = if (userProfile.verified) "VERIFIED MERCHANT" else "ACTIVE MERCHANT",
+                                    text = if (sellerProfile.verified) "VERIFIED STORE" else "ACTIVE STORE",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = EmeraldDark,
@@ -665,25 +675,25 @@ fun LazyListScope.shopProfileTabItems(
                         ShopInfoRow(
                             icon = Icons.Default.Info,
                             label = "About the Store",
-                            value = userProfile.bio.ifBlank { "Welcome to our store on Yaga! We provide quality items with speedy delivery across Bujumbura." }
+                            value = activeBio
                         )
 
                         ShopInfoRow(
                             icon = Icons.Default.Phone,
-                            label = "Customer Service Phone",
-                            value = userProfile.phone.ifEmpty { "+257 69 00 00 00" }
+                            label = "Store Customer Service Phone",
+                            value = activePhone
                         )
 
                         ShopInfoRow(
                             icon = Icons.Default.LocationOn,
                             label = "Physical Shop / Pickup Location",
-                            value = userProfile.location.ifEmpty { "Bujumbura, Burundi" }
+                            value = activeAddress
                         )
 
                         ShopInfoRow(
                             icon = Icons.Default.DateRange,
                             label = "Operating Hours",
-                            value = "Mon - Sat: 8:00 AM - 6:00 PM"
+                            value = activeHours
                         )
 
                         ShopInfoRow(
@@ -708,12 +718,12 @@ fun LazyListScope.shopProfileTabItems(
                                 ) {
                                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Edit Shop", fontWeight = FontWeight.Bold)
+                                    Text("Edit Store", fontWeight = FontWeight.Bold)
                                 }
                             }
                             Button(
                                 onClick = {
-                                    val link = "https://isoko.yaga.bi/shop/${userProfile.userId}"
+                                    val link = "https://isoko.yaga.bi/shop/$activeSellerId"
                                     clipboardManager.setText(AnnotatedString(link))
                                     Toast.makeText(context, "Shop link copied to clipboard!", Toast.LENGTH_SHORT).show()
                                 },

@@ -22,6 +22,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val currentUser = repository.currentUser.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), null
     )
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val sellerProfile: StateFlow<SellerProfileEntity?> = repository.currentUser
+        .flatMapLatest { user ->
+            if (user == null) flowOf(null) else repository.getSellerProfileFlow(user.userId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val friendRequests = repository.friendRequests.map { list ->
         list.distinctBy { it.requestId }
     }.stateIn(
@@ -445,6 +452,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showSellerDashboard = MutableStateFlow(false)
     val showSellerDashboard: StateFlow<Boolean> = _showSellerDashboard.asStateFlow()
 
+    private val _showCreateSellerProfileDialog = MutableStateFlow(false)
+    val showCreateSellerProfileDialog: StateFlow<Boolean> = _showCreateSellerProfileDialog.asStateFlow()
+    fun toggleCreateSellerProfileDialog(show: Boolean) { _showCreateSellerProfileDialog.value = show }
+
     private val _showMyOrders = MutableStateFlow(false)
     val showMyOrders: StateFlow<Boolean> = _showMyOrders.asStateFlow()
 
@@ -530,11 +541,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _onboardingStep.value = 0 // Force Welcome & Email Authentication screen
             }
 
-            // Immediately fetch products and sync last message states
+            // Immediately fetch products, seller profile, and sync last message states
             try {
                 repository.fetchProductsAndSync()
                 repository.syncLastMessageStateForConversations()
                 if (user != null && user.isOnboarded) {
+                    repository.fetchSellerProfileAndSync(user.userId)
                     repository.syncNegotiationsFromRemote()
                 }
             } catch (e: Exception) {
@@ -693,6 +705,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         repository.saveUser(userToUse, isNewLogin = true)
+                        repository.fetchSellerProfileAndSync(userToUse.userId)
                         _onboardingStep.value = 6
                         onResult("LOGGED_IN")
                     }
@@ -1009,6 +1022,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             closeStory()
             return true
         }
+        if (showCreateSellerProfileDialog.value) {
+            toggleCreateSellerProfileDialog(false)
+            return true
+        }
         if (showCreateProductDialog.value) {
             toggleCreateProductDialog(false)
             return true
@@ -1227,6 +1244,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeOrder.value = null
 
         _showCreateProductDialog.value = false
+        _showCreateSellerProfileDialog.value = false
         _showCreateStoryDialog.value = false
         _showCreateGroupDialog.value = false
         _showYagaAiScreen.value = false
@@ -1412,6 +1430,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleCreateProductDialog(show: Boolean) {
+        if (show && !sellerProfile.value.hasActiveStore()) {
+            _showCreateSellerProfileDialog.value = true
+            return
+        }
         _showCreateProductDialog.value = show
     }
 
@@ -1499,6 +1521,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val user = currentUser.value ?: return
         com.example.data.SupabaseConfig.resetBackoff()
         viewModelScope.launch {
+            repository.fetchSellerProfileAndSync(user.userId)
             repository.fetchSellerOrdersAndSync(user.userId)
             repository.fetchProductsAndSync()
         }
@@ -1729,7 +1752,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSellerDashboard(show: Boolean) {
+        if (show && !sellerProfile.value.hasActiveStore()) {
+            _showCreateSellerProfileDialog.value = true
+            return
+        }
         _showSellerDashboard.value = show
+    }
+
+    fun createSellerProfile(
+        businessName: String,
+        businessCategory: String,
+        businessAddress: String,
+        businessHours: String,
+        businessPhone: String = "",
+        businessBio: String = "",
+        storeLogoBytes: ByteArray? = null,
+        openListingAfter: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val curr = repository.getCurrentUserDirect() ?: return@launch
+            val existing = repository.getSellerProfileDirect(curr.userId)
+            val isFirstCreation = existing == null || !existing.hasActiveStore()
+
+            var resolvedLogoUrl = existing?.storeLogoUrl ?: ""
+            if (storeLogoBytes != null && storeLogoBytes.isNotEmpty()) {
+                val uploadedUrl = repository.uploadStoreLogoToSupabase(curr.userId, storeLogoBytes)
+                if (!uploadedUrl.isNullOrBlank()) {
+                    resolvedLogoUrl = uploadedUrl
+                }
+            }
+
+            val profile = SellerProfileEntity(
+                sellerId = existing?.sellerId ?: "seller_${curr.userId}",
+                userId = curr.userId,
+                storeName = businessName.trim(),
+                storeCategory = businessCategory.trim().ifBlank { "General Store" },
+                storeAddress = businessAddress.trim(),
+                storeHours = businessHours.trim().ifBlank { "Mon - Sat: 8:00 AM - 6:00 PM" },
+                storePhone = businessPhone.trim(),
+                storeBio = businessBio.trim(),
+                storeLogoUrl = resolvedLogoUrl,
+                verified = true,
+                rating = existing?.rating ?: 5.0f,
+                totalReviews = existing?.totalReviews ?: 0,
+                totalSales = existing?.totalSales ?: 0,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis()
+            )
+            // Save strictly in standalone seller_profiles table (local + Supabase), keeping personal UserEntity separate
+            repository.saveSellerProfile(profile)
+            repository.syncSellerProfileToSupabase(profile, forceRetry = true)
+            _showCreateSellerProfileDialog.value = false
+            refreshSellerDashboard()
+            if (isFirstCreation) {
+                if (openListingAfter) {
+                    _showCreateProductDialog.value = true
+                } else {
+                    _showSellerDashboard.value = true
+                }
+            }
+        }
     }
 
     fun toggleMyOrders(show: Boolean) {
