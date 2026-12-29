@@ -1,25 +1,25 @@
 package com.example.ui.screens.chat
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.display.DisplayManager
-import android.media.AudioManager
-import android.view.Surface
-import android.view.ViewGroup
+import android.media.projection.MediaProjectionManager
 import android.widget.Toast
+import com.example.R
 import com.example.util.WhatsAppRingtonePlayer
+import com.example.util.rtc.CallQualityRating
+import com.example.util.rtc.CallQualitySnapshot
+import com.example.util.rtc.CallTopologyMode
+import com.example.util.rtc.SfuParticipantTile
+import io.livekit.android.room.Room
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.core.UseCase
-import androidx.camera.core.resolutionselector.AspectRatioStrategy
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -46,8 +46,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,17 +54,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.LifecycleOwner
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
 import com.example.data.local.entity.CallLogEntity
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import org.webrtc.EglBase
+import org.webrtc.PeerConnection
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalAnimationApi::class)
@@ -75,28 +74,80 @@ fun ActiveCallScreen(
     call: CallLogEntity,
     onAcceptCall: () -> Unit,
     onEndCall: () -> Unit,
-    onVideoFrame: (androidx.camera.core.ImageProxy) -> Unit,
-    remoteVideoFrame: String?,
+    remoteVideoFrame: String? = null,
+    localVideoTrack: VideoTrack? = null,
+    remoteVideoTrack: VideoTrack? = null,
+    eglBaseContext: EglBase.Context? = null,
+    isFrontCamera: Boolean = true,
+    iceConnectionState: PeerConnection.IceConnectionState = PeerConnection.IceConnectionState.NEW,
+    isRemoteCameraOn: Boolean = true,
+    isRemoteMuted: Boolean = false,
+    topologyMode: CallTopologyMode = CallTopologyMode.DIRECT_P2P,
+    isGroupCall: Boolean = false,
+    sfuRoom: Room? = null,
+    sfuParticipants: List<SfuParticipantTile> = emptyList(),
+    isScreenSharing: Boolean = false,
+    callQualitySnapshot: CallQualitySnapshot = CallQualitySnapshot(),
+    provisionWarning: String? = null,
+    incomingReactions: Flow<String> = emptyFlow(),
+    onPermissionsUpdated: (cameraGranted: Boolean, audioGranted: Boolean) -> Unit = { _, _ -> },
+    onToggleMuteSignal: (Boolean) -> Unit = {},
+    onToggleSpeakerSignal: (Boolean) -> Unit = {},
+    onToggleCameraSignal: (Boolean) -> Unit = {},
+    onFlipCameraSignal: () -> Unit = {},
+    onSendReactionSignal: (String) -> Unit = {},
+    onStartScreenShare: (Intent) -> Unit = {},
+    onStopScreenShare: () -> Unit = {},
+    onRemoteViewportChanged: (widthPx: Int, heightPx: Int, isPiP: Boolean, isVisible: Boolean) -> Unit = { _, _, _, _ -> },
+    onForceIceRestart: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isVideo = call.type == "VIDEO"
 
     // Interaction states
-    var isMuted by remember { mutableStateOf(false) }
-    var isSpeakerOn by remember { mutableStateOf(true) } // Default speaker to true so call & ringtone are audible
-    var isCameraOn by remember { mutableStateOf(isVideo) }
-    var lensFacing by remember { mutableStateOf(CameraSelector.LENS_FACING_FRONT) }
-    var isSwapped by remember { mutableStateOf(false) }
-    var isScreenSharing by remember { mutableStateOf(false) }
-    var activeFilter by remember { mutableStateOf("NONE") } // NONE, BEAUTY, WARM, SEPIA, NOIR, CYBERPUNK, NIGHT_VISION
+    var isMuted by remember(call.callId) { mutableStateOf(false) }
+    var isSpeakerOn by remember(call.callId) { mutableStateOf(true) }
+    var isCameraOn by remember(call.callId) { mutableStateOf(isVideo) }
+    var lensFacing by remember(call.callId) { mutableIntStateOf(if (isFrontCamera) 0 else 1) }
+    var isSwapped by remember(call.callId) { mutableStateOf(false) }
+    var activeFilter by remember(call.callId) { mutableStateOf("NONE") }
     var showControls by remember { mutableStateOf(true) }
     var activeStatusMessage by remember { mutableStateOf<String?>(null) }
     var layoutMode by remember { mutableStateOf(CallLayoutMode.PIP) }
     var isRingLightOn by remember { mutableStateOf(false) }
     var showReactionsBar by remember { mutableStateOf(false) }
     var showQuickMessagesSheet by remember { mutableStateOf(false) }
+    var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var floatingReactions by remember { mutableStateOf(listOf<FloatingCallReaction>()) }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            onStartScreenShare(data)
+            activeStatusMessage = "Starting Screen Share..."
+        } else {
+            activeStatusMessage = "Screen share permission cancelled"
+        }
+    }
+
+    val launchScreenSharePrompt = {
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mgr != null) {
+            screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+        } else {
+            Toast.makeText(context, "Screen sharing is not supported on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Collect incoming floating reactions from peer
+    LaunchedEffect(incomingReactions, call.callId) {
+        incomingReactions.collect { emoji ->
+            floatingReactions = floatingReactions + FloatingCallReaction(emoji = emoji)
+        }
+    }
 
     // Periodically prune completed floating reaction animations
     LaunchedEffect(floatingReactions) {
@@ -107,7 +158,7 @@ fun ActiveCallScreen(
         }
     }
 
-    // Check camera permission
+    // Check camera & microphone permissions
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -116,66 +167,70 @@ fun ActiveCallScreen(
             ) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var hasAudioPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
 
-    // Permission launcher
+    // Permission launcher for Camera & Microphone
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted ->
-            hasCameraPermission = granted
-            if (!granted) {
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { results ->
+            val camGranted = results[Manifest.permission.CAMERA] ?: hasCameraPermission
+            val micGranted = results[Manifest.permission.RECORD_AUDIO] ?: hasAudioPermission
+            hasCameraPermission = camGranted
+            hasAudioPermission = micGranted
+            onPermissionsUpdated(camGranted, micGranted)
+
+            if (isVideo && !camGranted) {
                 isCameraOn = false
                 activeStatusMessage = "Camera permission denied"
-            } else {
+            } else if (isVideo && camGranted) {
                 isCameraOn = true
-                activeStatusMessage = "Camera permission granted"
+            }
+            if (!micGranted) {
+                activeStatusMessage = "Microphone permission required for call audio"
             }
         }
     )
 
-    // Automatically request camera permission for video calls when started or ringing
-    LaunchedEffect(call.type) {
-        if (isVideo && !hasCameraPermission) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
+    // Automatically request required call permissions on launch
+    LaunchedEffect(call.callId, call.type) {
+        val needed = buildList {
+            if (isVideo && !hasCameraPermission) add(Manifest.permission.CAMERA)
+            if (!hasAudioPermission) add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        } else {
+            onPermissionsUpdated(hasCameraPermission, hasAudioPermission)
         }
     }
 
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val ringtonePlayer = remember { WhatsAppRingtonePlayer(context) }
     var liveDurationSeconds by remember { mutableIntStateOf(maxOf(0, call.durationSeconds)) }
 
-    // Audio routing and mode
-    DisposableEffect(Unit) {
-        try {
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-            audioManager.isSpeakerphoneOn = isSpeakerOn
-            audioManager.isMicrophoneMute = isMuted
-        } catch (e: Exception) {
-            // ignore
-        }
+    DisposableEffect(call.callId) {
         onDispose {
             try {
-                audioManager.mode = AudioManager.MODE_NORMAL
                 ringtonePlayer.stop()
-            } catch (e: Exception) {
-                // ignore
+            } catch (_: Exception) {
             }
         }
     }
 
-    // Dynamic audio speaker / mute updates
-    LaunchedEffect(isSpeakerOn, isMuted) {
-        try {
-            audioManager.isSpeakerphoneOn = isSpeakerOn
-            audioManager.isMicrophoneMute = isMuted
-        } catch (e: Exception) {
-            // ignore
-        }
+    LaunchedEffect(call.callId, isSpeakerOn) {
+        onToggleSpeakerSignal(isSpeakerOn)
     }
 
     val isRinging = call.direction == "INCOMING" && call.durationSeconds < 0
     val isOutgoingCalling = call.direction == "OUTGOING" && call.durationSeconds < 0
 
-    // Ringtone management effect
+    // Ringtone management & immediate offline cancellation
     LaunchedEffect(isRinging, isOutgoingCalling, call.durationSeconds) {
         if (isRinging) {
             ringtonePlayer.startIncomingRingtone()
@@ -183,8 +238,9 @@ fun ActiveCallScreen(
             if (com.example.util.NetworkAndCacheHelper.isNetworkConnected(context)) {
                 ringtonePlayer.startOutgoingRingtone()
             } else {
-                Toast.makeText(context, "No internet connection available. Call cancelled.", Toast.LENGTH_SHORT).show()
                 ringtonePlayer.stop()
+                Toast.makeText(context, "No internet connection available. Call cancelled.", Toast.LENGTH_SHORT).show()
+                onEndCall()
             }
         } else {
             ringtonePlayer.stop()
@@ -233,47 +289,76 @@ fun ActiveCallScreen(
             .fillMaxSize()
             .background(Color(0xFF090E0C)) // Ultra dark background for high-contrast video
     ) {
-        // VIDEO CALL CANVAS (SPLIT SCREEN OR PIP MODE)
-        if (isVideo && call.durationSeconds >= 0) {
+        val requestCallPermissions = {
+            val toRequest = buildList {
+                if (isVideo) add(Manifest.permission.CAMERA)
+                add(Manifest.permission.RECORD_AUDIO)
+            }.toTypedArray()
+            permissionLauncher.launch(toRequest)
+        }
+
+        // VIDEO CALL CANVAS: LIVEKIT SFU GROUP/SCREEN-SHARE OR 1:1 DIRECT P2P
+        val isSfuStage = topologyMode == CallTopologyMode.LIVEKIT_SFU || isGroupCall || isScreenSharing
+        if (isSfuStage && call.durationSeconds >= 0) {
+            SfuGroupCallStage(
+                room = sfuRoom,
+                participants = sfuParticipants,
+                isScreenSharingLocal = isScreenSharing,
+                isGridLayout = layoutMode == CallLayoutMode.SPLIT_SCREEN,
+                callTitle = call.participantName,
+                provisionWarning = provisionWarning,
+                onStopLocalScreenShare = onStopScreenShare,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (isVideo && call.durationSeconds >= 0) {
             if (layoutMode == CallLayoutMode.SPLIT_SCREEN) {
-                // Split Screen Mode: Both participants get equal prominent video tiles
                 SplitScreenVideoLayout(
                     call = call,
-                    isScreenSharing = isScreenSharing,
-                    remoteVideoFrame = remoteVideoFrame,
+                    localVideoTrack = localVideoTrack,
+                    remoteVideoTrack = remoteVideoTrack,
+                    eglBaseContext = eglBaseContext,
+                    isFrontCamera = isFrontCamera,
+                    isRemoteCameraOn = isRemoteCameraOn,
+                    isRemoteMuted = isRemoteMuted,
+                    iceConnectionState = iceConnectionState,
                     hasCameraPermission = hasCameraPermission,
                     isCameraOn = isCameraOn,
-                    lensFacing = lensFacing,
                     activeFilter = activeFilter,
                     isMuted = isMuted,
-                    onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                    onVideoFrame = onVideoFrame,
+                    onRequestPermission = requestCallPermissions,
+                    onRemoteViewportChanged = { w, h -> onRemoteViewportChanged(w, h, false, true) },
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                // PiP Mode: Full screen main stream + draggable Floating PiP tile
                 if (!isSwapped) {
-                    // Background is Remote Video (Simulated Feed or Live Frames)
                     RemoteFeedView(
                         participantName = call.participantName,
-                        isScreenSharing = isScreenSharing,
-                        remoteVideoFrame = remoteVideoFrame,
-                        modifier = Modifier.fillMaxSize()
+                        remoteVideoTrack = remoteVideoTrack,
+                        eglBaseContext = eglBaseContext,
+                        isRemoteCameraOn = isRemoteCameraOn,
+                        isRemoteMuted = isRemoteMuted,
+                        iceConnectionState = iceConnectionState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { size ->
+                                if (size.width > 0 && size.height > 0) {
+                                    onRemoteViewportChanged(size.width, size.height, false, true)
+                                }
+                            }
                     )
                 } else {
-                    // Background is Local Camera View (Live Preview)
                     Box(modifier = Modifier.fillMaxSize()) {
                         LocalCameraViewContainer(
                             hasPermission = hasCameraPermission,
                             isCameraOn = isCameraOn,
-                            lensFacing = lensFacing,
                             activeFilter = activeFilter,
-                            onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                            onVideoFrame = onVideoFrame,
+                            localVideoTrack = localVideoTrack,
+                            eglBaseContext = eglBaseContext,
+                            isFrontCamera = isFrontCamera,
+                            isOverlay = false,
+                            onRequestPermission = requestCallPermissions,
                             modifier = Modifier.fillMaxSize()
                         )
-                        
-                        // Indicator that this is local preview
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -288,68 +373,96 @@ fun ActiveCallScreen(
                 }
             }
         } else {
-            // Standard Audio Screen/Calling layout (or pre-accepted Video Ring layout)
             StandardCallingBackground(
                 call = call,
                 isRinging = isRinging,
                 durationText = durationText,
                 hasCameraPermission = hasCameraPermission,
+                hasAudioPermission = hasAudioPermission,
                 isCameraOn = isCameraOn,
                 lensFacing = lensFacing,
                 activeFilter = activeFilter,
-                onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                localVideoTrack = localVideoTrack,
+                eglBaseContext = eglBaseContext,
+                isFrontCamera = isFrontCamera,
+                onRequestPermission = requestCallPermissions
             )
         }
 
-        // FLOATING PICTURE-IN-PICTURE (PIP) CARD (Only in PiP mode for active video call)
-        if (isVideo && call.durationSeconds >= 0 && layoutMode == CallLayoutMode.PIP) {
+        // FLOATING PICTURE-IN-PICTURE (PIP) CARD (1:1 Video Calls in PiP mode)
+        if (!isSfuStage && isVideo && call.durationSeconds >= 0 && layoutMode == CallLayoutMode.PIP) {
             var pipOffset by remember { mutableStateOf(IntOffset(0, 0)) }
-            
+
             Box(
                 modifier = Modifier
-                    .padding(top = 112.dp, start = 16.dp, end = 16.dp, bottom = 16.dp)
-                    .size(115.dp, 165.dp)
+                    .statusBarsPadding()
+                    .padding(top = 74.dp, start = 16.dp, end = 16.dp, bottom = 16.dp)
+                    .size(116.dp, 168.dp)
                     .offset { pipOffset }
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
                             pipOffset = IntOffset(
-                                  x = (pipOffset.x + dragAmount.x).roundToInt(),
-                                  y = (pipOffset.y + dragAmount.y).roundToInt()
+                                x = (pipOffset.x + dragAmount.x).roundToInt(),
+                                y = (pipOffset.y + dragAmount.y).roundToInt()
                             )
                         }
                     }
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(1.5.dp, EmeraldPrimary.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.5.dp, EmeraldPrimary.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
                     .background(Color.Black.copy(alpha = 0.9f))
                     .clickable { isSwapped = !isSwapped }
                     .align(Alignment.TopEnd)
                     .testTag("floating_pip_window")
             ) {
                 if (!isSwapped) {
-                    // Local Camera view inside Floating PiP
                     LocalCameraViewContainer(
                         hasPermission = hasCameraPermission,
                         isCameraOn = isCameraOn,
-                        lensFacing = lensFacing,
                         activeFilter = activeFilter,
-                        onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                        onVideoFrame = onVideoFrame,
+                        localVideoTrack = localVideoTrack,
+                        eglBaseContext = eglBaseContext,
+                        isFrontCamera = isFrontCamera,
+                        isOverlay = true,
+                        onRequestPermission = requestCallPermissions,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    // Remote Video or Avatar inside PiP
                     RemotePiPView(
                         participantName = call.participantName,
-                        isScreenSharing = isScreenSharing,
-                        remoteVideoFrame = remoteVideoFrame,
-                        modifier = Modifier.fillMaxSize()
+                        remoteVideoTrack = remoteVideoTrack,
+                        eglBaseContext = eglBaseContext,
+                        isRemoteCameraOn = isRemoteCameraOn,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { size ->
+                                if (size.width > 0 && size.height > 0) {
+                                    onRemoteViewportChanged(size.width, size.height, true, true)
+                                }
+                            }
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapVert,
+                        contentDescription = "Swap video view",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
         }
 
-        // SOFT ILLUMINATION RING LIGHT BORDER (For dark environments / night calls)
+        // SOFT ILLUMINATION RING LIGHT BORDER
         if (isVideo && isRingLightOn && call.durationSeconds >= 0) {
             Box(
                 modifier = Modifier
@@ -361,7 +474,7 @@ fun ActiveCallScreen(
         // FLOATING LIVE EMOJI REACTIONS OVERLAY
         FloatingReactionOverlay(reactions = floatingReactions)
 
-        // INVISIBLE TOUCH TO TOGGLE CONTROLS (Tapping on empty screen area)
+        // INVISIBLE TOUCH TO TOGGLE CONTROLS
         if (call.durationSeconds >= 0) {
             Box(
                 modifier = Modifier
@@ -384,7 +497,10 @@ fun ActiveCallScreen(
             TopHUDBar(
                 call = call,
                 durationText = durationText,
-                isRinging = isRinging
+                isRinging = isRinging,
+                iceConnectionState = iceConnectionState,
+                callQualitySnapshot = callQualitySnapshot,
+                onOpenDiagnostics = { showDiagnosticsSheet = true }
             )
         }
 
@@ -418,29 +534,6 @@ fun ActiveCallScreen(
             }
         }
 
-        // REAL-TIME SCREEN SHARING GLOW BORDER
-        if (isVideo && call.durationSeconds >= 0 && isScreenSharing) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(3.dp, Color(0xFF00FF00), RoundedCornerShape(0.dp))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 180.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF00FF00))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.ScreenShare, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Sharing Screen Live", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                }
-            }
-        }
-
         // BOTTOM CALL CONTROLS BAR
         AnimatedVisibility(
             visible = showControls || isRinging,
@@ -454,10 +547,11 @@ fun ActiveCallScreen(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
                         )
                     )
-                    .padding(horizontal = 24.dp, vertical = 32.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 20.dp)
             ) {
                 if (isRinging) {
                     // Incoming ringing controls
@@ -473,34 +567,29 @@ fun ActiveCallScreen(
                         isSpeakerOn = isSpeakerOn,
                         isCameraOn = isCameraOn,
                         lensFacing = lensFacing,
-                        isScreenSharing = isScreenSharing,
                         activeFilter = activeFilter,
                         onToggleMute = {
                             isMuted = !isMuted
+                            onToggleMuteSignal(isMuted)
                             activeStatusMessage = if (isMuted) "Microphone Muted" else "Microphone Unmuted"
                         },
                         onToggleSpeaker = {
                             isSpeakerOn = !isSpeakerOn
+                            onToggleSpeakerSignal(isSpeakerOn)
                             activeStatusMessage = if (isSpeakerOn) "Speakerphone On" else "Earpiece Audio Mode"
                         },
                         onToggleCamera = {
                             isCameraOn = !isCameraOn
+                            onToggleCameraSignal(isCameraOn)
                             activeStatusMessage = if (isCameraOn) "Camera Stream On" else "Camera Off"
                         },
                         onFlipCamera = {
-                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
-                                CameraSelector.LENS_FACING_BACK
-                            } else {
-                                CameraSelector.LENS_FACING_FRONT
-                            }
-                            activeStatusMessage = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "Front Camera Selected" else "Rear Camera Selected"
+                            lensFacing = if (lensFacing == 0) 1 else 0
+                            onFlipCameraSignal()
+                            activeStatusMessage = if (lensFacing == 0) "Front Camera Selected" else "Rear Camera Selected"
                         },
                         onSwapViews = {
                             isSwapped = !isSwapped
-                        },
-                        onToggleScreenShare = {
-                            isScreenSharing = !isScreenSharing
-                            activeStatusMessage = if (isScreenSharing) "Sharing phone screen..." else "Stopped screen sharing"
                         },
                         onCycleFilter = {
                             activeFilter = when (activeFilter) {
@@ -526,9 +615,18 @@ fun ActiveCallScreen(
                         layoutMode = layoutMode,
                         isRingLightOn = isRingLightOn,
                         showReactionsBar = showReactionsBar,
+                        isScreenSharing = isScreenSharing,
+                        onToggleScreenShare = {
+                            if (isScreenSharing) {
+                                onStopScreenShare()
+                                activeStatusMessage = "Screen share stopped"
+                            } else {
+                                launchScreenSharePrompt()
+                            }
+                        },
                         onToggleLayoutMode = {
                             layoutMode = if (layoutMode == CallLayoutMode.PIP) CallLayoutMode.SPLIT_SCREEN else CallLayoutMode.PIP
-                            activeStatusMessage = if (layoutMode == CallLayoutMode.SPLIT_SCREEN) "Split Screen Mode" else "PiP Mode"
+                            activeStatusMessage = if (layoutMode == CallLayoutMode.SPLIT_SCREEN) "Grid / Split Mode" else "Spotlight / PiP Mode"
                         },
                         onToggleRingLight = {
                             isRingLightOn = !isRingLightOn
@@ -543,6 +641,7 @@ fun ActiveCallScreen(
                         onSendReaction = { emoji ->
                             val newReaction = FloatingCallReaction(emoji = emoji)
                             floatingReactions = floatingReactions + newReaction
+                            onSendReactionSignal(emoji)
                             activeStatusMessage = "Sent reaction $emoji"
                         },
                         onEndCall = onEndCall
@@ -551,7 +650,6 @@ fun ActiveCallScreen(
             }
         }
 
-        // Quick In-Call Messages Bottom Sheet
         if (showQuickMessagesSheet) {
             QuickCallMessagesSheet(
                 onSelectMessage = { msg ->
@@ -559,6 +657,18 @@ fun ActiveCallScreen(
                     showQuickMessagesSheet = false
                 },
                 onDismiss = { showQuickMessagesSheet = false }
+            )
+        }
+
+        if (showDiagnosticsSheet) {
+            CallDiagnosticsBottomSheet(
+                snapshot = callQualitySnapshot,
+                provisionWarning = provisionWarning,
+                onForceIceRestart = {
+                    onForceIceRestart()
+                    activeStatusMessage = "Reconnecting ICE..."
+                },
+                onDismiss = { showDiagnosticsSheet = false }
             )
         }
     }
@@ -569,19 +679,30 @@ fun TopHUDBar(
     call: CallLogEntity,
     durationText: String,
     isRinging: Boolean,
+    iceConnectionState: PeerConnection.IceConnectionState = PeerConnection.IceConnectionState.NEW,
+    callQualitySnapshot: CallQualitySnapshot = CallQualitySnapshot(),
+    onOpenDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isLiveConnected = iceConnectionState == PeerConnection.IceConnectionState.CONNECTED ||
+        iceConnectionState == PeerConnection.IceConnectionState.COMPLETED ||
+        callQualitySnapshot.topologyMode == CallTopologyMode.LIVEKIT_SFU
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 40.dp, start = 16.dp, end = 16.dp)
+            .statusBarsPadding()
+            .padding(top = 10.dp, start = 16.dp, end = 16.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.Black.copy(alpha = 0.65f))
+            .background(Color(0xFF0A1410).copy(alpha = 0.78f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f, fill = false)
+        ) {
             val infiniteTransition = rememberInfiniteTransition(label = "hud_pulse")
             val dotAlpha by infiniteTransition.animateFloat(
                 initialValue = 0.4f,
@@ -604,7 +725,9 @@ fun TopHUDBar(
                     text = call.participantName,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (isRinging) "Incoming Call..." else durationText,
@@ -614,37 +737,42 @@ fun TopHUDBar(
             }
         }
 
-        // Quality & Security Badges
+        // Interactive Signal Quality & Topology Diagnostics Pill
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!isRinging && call.type == "VIDEO") {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color.White.copy(alpha = 0.12f),
-                    modifier = Modifier.padding(end = 6.dp)
-                ) {
-                    Text(
-                        text = "HD 60FPS",
-                        color = Color.White,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
+            if (!isRinging) {
+                val badgeTint = when (callQualitySnapshot.rating) {
+                    CallQualityRating.EXCELLENT, CallQualityRating.GOOD -> Color(0xFF86EFAC)
+                    CallQualityRating.FAIR -> Color(0xFFFDE047)
+                    CallQualityRating.POOR -> Color(0xFFFCA5A5)
+                    CallQualityRating.CONNECTING -> Color.White.copy(alpha = 0.8f)
+                }
+                val modeTag = if (callQualitySnapshot.topologyMode == CallTopologyMode.LIVEKIT_SFU) "SFU" else "P2P"
+                val statsSnippet = if (callQualitySnapshot.rttMs > 0) {
+                    "$modeTag • ${callQualitySnapshot.rttMs}ms"
+                } else if (isLiveConnected) {
+                    "$modeTag • LIVE"
+                } else {
+                    modeTag
                 }
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = EmeraldDark.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(end = 8.dp)
+                    onClick = onOpenDiagnostics,
+                    shape = RoundedCornerShape(10.dp),
+                    color = EmeraldDark.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("call_diagnostics_pill")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         NetworkSignalBars()
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "24ms",
-                            color = Color(0xFF86EFAC),
-                            fontSize = 9.sp,
+                            text = statsSnippet,
+                            color = badgeTint,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -660,7 +788,7 @@ fun TopHUDBar(
                 )
                 Spacer(modifier = Modifier.width(3.dp))
                 Text(
-                    text = "E2EE",
+                    text = "DTLS",
                     color = EmeraldPrimary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold
@@ -671,28 +799,95 @@ fun TopHUDBar(
 }
 
 @Composable
+fun WebRtcVideoSurface(
+    videoTrack: VideoTrack?,
+    eglContext: EglBase.Context,
+    mirror: Boolean,
+    isOverlay: Boolean,
+    modifier: Modifier = Modifier
+) {
+    key(videoTrack, isOverlay) {
+        var attachedTrack by remember { mutableStateOf<VideoTrack?>(null) }
+        var rendererRef by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+
+        DisposableEffect(videoTrack, rendererRef) {
+            val renderer = rendererRef
+            if (renderer != null && videoTrack != null && attachedTrack !== videoTrack) {
+                attachedTrack?.removeSink(renderer)
+                videoTrack.addSink(renderer)
+                attachedTrack = videoTrack
+            }
+            onDispose {
+                val currentRenderer = rendererRef
+                if (currentRenderer != null) {
+                    attachedTrack?.removeSink(currentRenderer)
+                }
+                attachedTrack = null
+            }
+        }
+
+        AndroidView(
+            factory = { ctx ->
+                SurfaceViewRenderer(ctx).apply {
+                    init(eglContext, null)
+                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                    setEnableHardwareScaler(true)
+                    setZOrderMediaOverlay(isOverlay)
+                    setMirror(mirror)
+                    rendererRef = this
+                }
+            },
+            update = { renderer ->
+                renderer.setMirror(mirror)
+            },
+            onRelease = { renderer ->
+                attachedTrack?.removeSink(renderer)
+                attachedTrack = null
+                try {
+                    renderer.clearImage()
+                    renderer.release()
+                } catch (_: Throwable) {
+                }
+                rendererRef = null
+            },
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
 fun StandardCallingBackground(
     call: CallLogEntity,
     isRinging: Boolean,
     durationText: String,
     hasCameraPermission: Boolean,
+    hasAudioPermission: Boolean = true,
     isCameraOn: Boolean,
     lensFacing: Int,
     activeFilter: String,
+    localVideoTrack: VideoTrack? = null,
+    eglBaseContext: EglBase.Context? = null,
+    isFrontCamera: Boolean = true,
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isVideo = call.type == "VIDEO"
     val isPendingAccept = call.durationSeconds < 0
     
-    if (isVideo && isPendingAccept && hasCameraPermission) {
+    if (isVideo && isPendingAccept && hasCameraPermission && isCameraOn) {
         // Full screen camera on calling/ringing screen
         Box(modifier = modifier.fillMaxSize()) {
-            CameraPreview(
-                lensFacing = lensFacing,
-                isCameraOn = isCameraOn,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (eglBaseContext != null && localVideoTrack != null) {
+                WebRtcVideoSurface(
+                    videoTrack = localVideoTrack,
+                    eglContext = eglBaseContext,
+                    mirror = isFrontCamera,
+                    isOverlay = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1512)))
+            }
             FilterOverlay(filter = activeFilter, modifier = Modifier.fillMaxSize())
             
             // Blur / dark overlay to keep the call details visible
@@ -799,14 +994,46 @@ fun StandardCallingBackground(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = if (isRinging) {
-                    if (isVideo) "Incoming WebRTC Video Call..." else "Incoming WebRTC Voice Call..."
+                    if (isVideo) "Incoming Video Call..." else "Incoming Voice Call..."
                 } else {
-                    if (isVideo) "WebRTC Video • $durationText" else "WebRTC Voice • $durationText"
+                    if (isVideo) "HD Video • $durationText" else "Voice Call • $durationText"
                 },
                 color = if (isRinging) Color(0xFFFFB300) else Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        if (!hasAudioPermission) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFFDC2626).copy(alpha = 0.25f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onRequestPermission() }
+                    .testTag("grant_mic_permission_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MicOff,
+                        contentDescription = null,
+                        tint = Color(0xFFFCA5A5),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Microphone blocked • Tap to enable",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
     }
 }
@@ -815,22 +1042,40 @@ fun StandardCallingBackground(
 fun LocalCameraViewContainer(
     hasPermission: Boolean,
     isCameraOn: Boolean,
-    lensFacing: Int,
     activeFilter: String,
+    localVideoTrack: VideoTrack? = null,
+    eglBaseContext: EglBase.Context? = null,
+    isFrontCamera: Boolean = true,
+    isOverlay: Boolean = false,
     onRequestPermission: () -> Unit,
-    onVideoFrame: ((androidx.camera.core.ImageProxy) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.background(Color.Black)) {
         if (hasPermission) {
             if (isCameraOn) {
-                CameraPreview(
-                    lensFacing = lensFacing,
-                    isCameraOn = isCameraOn,
-                    onVideoFrame = onVideoFrame,
-                    modifier = Modifier.fillMaxSize()
-                )
-                
+                if (eglBaseContext != null && localVideoTrack != null) {
+                    WebRtcVideoSurface(
+                        videoTrack = localVideoTrack,
+                        eglContext = eglBaseContext,
+                        mirror = isFrontCamera,
+                        isOverlay = isOverlay,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0E1512)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = EmeraldPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
                 // Color grading filter overlays
                 FilterOverlay(filter = activeFilter, modifier = Modifier.fillMaxSize())
             } else {
@@ -885,94 +1130,40 @@ fun LocalCameraViewContainer(
 @Composable
 fun RemoteFeedView(
     participantName: String,
-    isScreenSharing: Boolean,
-    remoteVideoFrame: String?,
+    remoteVideoTrack: VideoTrack? = null,
+    eglBaseContext: EglBase.Context? = null,
+    isRemoteCameraOn: Boolean = true,
+    isRemoteMuted: Boolean = false,
+    iceConnectionState: PeerConnection.IceConnectionState = PeerConnection.IceConnectionState.NEW,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier) {
-        if (isScreenSharing) {
-            // Simulated Screen Sharing view (high-fidelity design)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF1E1E1E)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(24.dp)
+        if (isRemoteCameraOn && eglBaseContext != null && remoteVideoTrack != null) {
+            // Live hardware-accelerated HD video track
+            WebRtcVideoSurface(
+                videoTrack = remoteVideoTrack,
+                eglContext = eglBaseContext,
+                mirror = false,
+                isOverlay = false,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isRemoteMuted) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 16.dp, bottom = 110.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PresentToAll,
-                        contentDescription = null,
-                        tint = Color(0xFF00FF00),
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "$participantName's Screen",
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        fontSize = 20.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "1080p Stream • 60 FPS • 12ms Latency",
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 12.sp
-                    )
-                    
-                    Spacer(modifier = Modifier.height(24.dp))
-                    
-                    // Code editor representation
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(150.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row {
-                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color.Red))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color.Yellow))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color.Green))
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text("class YagaMessengerApplication {", color = Color(0xFF22C55E), fontSize = 10.sp)
-                            Text("    fun initiateSecureCall() {", color = Color(0xFF38BDF8), fontSize = 10.sp)
-                            Text("        val routing = BurundianLocalNetwork.route()", color = Color(0xFFF1F5F9), fontSize = 10.sp)
-                            Text("        println(\"Connected securely with $participantName\")", color = Color(0xFFF59E0B), fontSize = 10.sp)
-                            Text("    }", color = Color(0xFF38BDF8), fontSize = 10.sp)
-                            Text("}", color = Color(0xFF22C55E), fontSize = 10.sp)
-                        }
-                    }
+                    Icon(Icons.Default.MicOff, contentDescription = "Muted", tint = Color(0xFFEF4444), modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("$participantName muted mic", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
             }
         } else {
-            val remoteBitmap = rememberDecodedVideoBitmap(remoteVideoFrame)
-
-            if (remoteBitmap != null) {
-                androidx.compose.foundation.Image(
-                    bitmap = remoteBitmap.asImageBitmap(),
-                    contentDescription = "Remote Video Stream",
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    filterQuality = FilterQuality.High,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                // High-fidelity Mock Remote Video stream (ambient motion)
-                val infiniteTransition = rememberInfiniteTransition(label = "remote_stream")
-            val waveOffset by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 360f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(4000, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "wave"
-            )
-
+            // Waiting for WebRTC remote video track or peer camera paused
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -982,7 +1173,6 @@ fun RemoteFeedView(
                         )
                     )
             ) {
-                // Moving wave grid lines
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val scaleX = size.width / 10
                     val scaleY = size.height / 15
@@ -1034,10 +1224,16 @@ fun RemoteFeedView(
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp
                     )
+                    val statusLabel = when {
+                        !isRemoteCameraOn -> "Camera Paused"
+                        iceConnectionState == PeerConnection.IceConnectionState.FAILED -> "Reconnecting HD Video..."
+                        iceConnectionState == PeerConnection.IceConnectionState.DISCONNECTED -> "Reconnecting..."
+                        else -> "Connecting HD Video Stream..."
+                    }
                     Text(
-                        text = "Remote Camera Active",
-                        color = Color(0xFF22C55E),
-                        fontSize = 11.sp,
+                        text = statusLabel,
+                        color = if (!isRemoteCameraOn) Color.White.copy(alpha = 0.65f) else Color(0xFF22C55E),
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1059,56 +1255,38 @@ fun RemoteFeedView(
                         modifier = Modifier.size(12.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("HD Stream • 60 FPS", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (iceConnectionState == PeerConnection.IceConnectionState.CONNECTED ||
+                            iceConnectionState == PeerConnection.IceConnectionState.COMPLETED
+                        ) "HD Connected" else "Connecting...",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
     }
-}
-}
-
-@Composable
-fun rememberDecodedVideoBitmap(remoteVideoFrame: String?): android.graphics.Bitmap? {
-    var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(remoteVideoFrame) {
-        if (remoteVideoFrame == null) {
-            bitmap = null
-        } else {
-            val decoded = withContext(Dispatchers.Default) {
-                try {
-                    val decodedBytes = android.util.Base64.decode(remoteVideoFrame, android.util.Base64.DEFAULT)
-                    android.graphics.BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            if (decoded != null) {
-                bitmap = decoded
-            }
-        }
-    }
-    return bitmap
 }
 
 @Composable
 fun RemotePiPView(
     participantName: String,
-    isScreenSharing: Boolean,
-    remoteVideoFrame: String? = null,
+    remoteVideoTrack: VideoTrack? = null,
+    eglBaseContext: EglBase.Context? = null,
+    isRemoteCameraOn: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val remoteBitmap = rememberDecodedVideoBitmap(if (isScreenSharing) null else remoteVideoFrame)
-
     Box(
         modifier = modifier.background(Color(0xFF11221B)),
         contentAlignment = Alignment.Center
     ) {
-        if (remoteBitmap != null) {
-            androidx.compose.foundation.Image(
-                bitmap = remoteBitmap.asImageBitmap(),
-                contentDescription = "Remote Video PiP",
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                filterQuality = FilterQuality.High,
+        if (isRemoteCameraOn && eglBaseContext != null && remoteVideoTrack != null) {
+            WebRtcVideoSurface(
+                videoTrack = remoteVideoTrack,
+                eglContext = eglBaseContext,
+                mirror = false,
+                isOverlay = true,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -1130,7 +1308,7 @@ fun RemotePiPView(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = if (isScreenSharing) "Screen Feed" else participantName,
+                    text = if (!isRemoteCameraOn) "Camera Off" else participantName,
                     color = Color.White,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -1195,18 +1373,18 @@ fun ActiveCallControls(
     isSpeakerOn: Boolean,
     isCameraOn: Boolean,
     lensFacing: Int,
-    isScreenSharing: Boolean,
     activeFilter: String,
     layoutMode: CallLayoutMode = CallLayoutMode.PIP,
     isRingLightOn: Boolean = false,
     showReactionsBar: Boolean = false,
+    isScreenSharing: Boolean = false,
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onToggleCamera: () -> Unit,
     onFlipCamera: () -> Unit,
     onSwapViews: () -> Unit,
-    onToggleScreenShare: () -> Unit,
     onCycleFilter: () -> Unit,
+    onToggleScreenShare: () -> Unit = {},
     onToggleLayoutMode: () -> Unit = {},
     onToggleRingLight: () -> Unit = {},
     onToggleReactionsBar: () -> Unit = {},
@@ -1222,29 +1400,47 @@ fun ActiveCallControls(
     ) {
         // Quick Reactions Bar (when toggled on)
         AnimatedVisibility(
-            visible = isVideo && showReactionsBar,
+            visible = showReactionsBar,
             enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
             exit = fadeOut() + slideOutVertically(targetOffsetY = { it })
         ) {
             QuickReactionsBar(onSendReaction = onSendReaction)
         }
 
-        // Secondary features toolbar (Only shown for video call)
-        if (isVideo) {
-            Row(
+        // Secondary features toolbar (screen share, layout, camera filters, reactions, quick chat)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Screen Share Toggle (supported in 1:1 -> SFU escalation & group calls)
+            IconButton(
+                onClick = onToggleScreenShare,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(if (isScreenSharing) Color(0xFFDC2626).copy(alpha = 0.8f) else Color.Transparent)
+                    .testTag("toggle_screen_share_button")
             ) {
+                Icon(
+                    imageVector = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                    contentDescription = if (isScreenSharing) "Stop Screen Share" else "Share Screen",
+                    tint = if (isScreenSharing) Color.White else Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            if (isVideo) {
                 // Live Filters Toggle
                 IconButton(
                     onClick = onCycleFilter,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(if (activeFilter != "NONE") EmeraldPrimary.copy(alpha = 0.35f) else Color.Transparent)
                         .testTag("cycle_camera_filters_button")
@@ -1252,16 +1448,16 @@ fun ActiveCallControls(
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,
                         contentDescription = "Camera Filters",
-                        tint = if (activeFilter != "NONE") Color.White else Color.White.copy(alpha = 0.7f),
+                        tint = if (activeFilter != "NONE") Color.White else Color.White.copy(alpha = 0.75f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
 
-                // Layout Mode Toggle (PiP vs Split Screen Grid)
+                // Layout Mode Toggle (PiP/Spotlight vs Split/Grid)
                 IconButton(
                     onClick = onToggleLayoutMode,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(if (layoutMode == CallLayoutMode.SPLIT_SCREEN) EmeraldPrimary.copy(alpha = 0.35f) else Color.Transparent)
                         .testTag("toggle_layout_mode_button")
@@ -1269,7 +1465,7 @@ fun ActiveCallControls(
                     Icon(
                         imageVector = if (layoutMode == CallLayoutMode.PIP) Icons.Default.ViewAgenda else Icons.Default.PictureInPicture,
                         contentDescription = "Toggle Grid/PiP",
-                        tint = if (layoutMode == CallLayoutMode.SPLIT_SCREEN) Color.White else Color.White.copy(alpha = 0.7f),
+                        tint = if (layoutMode == CallLayoutMode.SPLIT_SCREEN) Color.White else Color.White.copy(alpha = 0.75f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1278,12 +1474,12 @@ fun ActiveCallControls(
                 IconButton(
                     onClick = onFlipCamera,
                     enabled = isCameraOn,
-                    modifier = Modifier.size(42.dp).testTag("flip_camera_lens_button")
+                    modifier = Modifier.size(48.dp).testTag("flip_camera_lens_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Cameraswitch,
                         contentDescription = "Flip Lens",
-                        tint = if (isCameraOn) Color.White.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.25f),
+                        tint = if (isCameraOn) Color.White.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.25f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1292,7 +1488,7 @@ fun ActiveCallControls(
                 IconButton(
                     onClick = onToggleRingLight,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(if (isRingLightOn) Color(0xFFFBBF24).copy(alpha = 0.3f) else Color.Transparent)
                         .testTag("toggle_ring_light_button")
@@ -1300,61 +1496,44 @@ fun ActiveCallControls(
                     Icon(
                         imageVector = Icons.Default.Highlight,
                         contentDescription = "Face Ring Light",
-                        tint = if (isRingLightOn) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // Live Emoji Reactions Toggle
-                IconButton(
-                    onClick = onToggleReactionsBar,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(if (showReactionsBar) EmeraldPrimary.copy(alpha = 0.35f) else Color.Transparent)
-                        .testTag("toggle_reactions_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AddReaction,
-                        contentDescription = "Reactions",
-                        tint = if (showReactionsBar) Color.White else Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // Quick In-Call Chat Messages
-                IconButton(
-                    onClick = onOpenQuickMessages,
-                    modifier = Modifier.size(42.dp).testTag("quick_call_messages_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ChatBubbleOutline,
-                        contentDescription = "Quick Messages",
-                        tint = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // Screen Share Toggle
-                IconButton(
-                    onClick = onToggleScreenShare,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(if (isScreenSharing) Color(0xFF00FF00).copy(alpha = 0.25f) else Color.Transparent)
-                        .testTag("toggle_screen_sharing_button")
-                ) {
-                    Icon(
-                        imageVector = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
-                        contentDescription = "Share Screen",
-                        tint = if (isScreenSharing) Color(0xFF00FF00) else Color.White.copy(alpha = 0.7f),
+                        tint = if (isRingLightOn) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.75f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
+
+            // Live Emoji Reactions Toggle
+            IconButton(
+                onClick = onToggleReactionsBar,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(if (showReactionsBar) EmeraldPrimary.copy(alpha = 0.35f) else Color.Transparent)
+                    .testTag("toggle_reactions_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AddReaction,
+                    contentDescription = "Reactions",
+                    tint = if (showReactionsBar) Color.White else Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            // Quick In-Call Chat Messages
+            IconButton(
+                onClick = onOpenQuickMessages,
+                modifier = Modifier.size(48.dp).testTag("quick_call_messages_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChatBubbleOutline,
+                    contentDescription = "Quick Messages",
+                    tint = Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
-        // Primary calling toolbar (Mute, Camera, Speaker, End)
+        // Primary calling toolbar (Mute, Camera, End, Speaker)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1426,203 +1605,6 @@ fun ActiveCallControls(
                     tint = if (isSpeakerOn) Color.Black else Color.White
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun CameraPreview(
-    modifier: Modifier = Modifier,
-    lensFacing: Int = CameraSelector.LENS_FACING_FRONT,
-    isCameraOn: Boolean = true,
-    onVideoFrame: ((androidx.camera.core.ImageProxy) -> Unit)? = null
-) {
-    val baseContext = LocalContext.current
-    val context = remember(baseContext) {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            baseContext.createAttributionContext("call_media")
-        } else {
-            baseContext
-        }
-    }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val hostView = LocalView.current
-    val currentOnVideoFrame by rememberUpdatedState(onVideoFrame)
-    val enableAnalysis = onVideoFrame != null
-
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    DisposableEffect(analysisExecutor) {
-        onDispose {
-            analysisExecutor.shutdown()
-        }
-    }
-
-    // Set up camera provider
-    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    LaunchedEffect(context) {
-        val providerFuture = ProcessCameraProvider.getInstance(context)
-        providerFuture.addListener({
-            try {
-                cameraProvider = providerFuture.get()
-            } catch (exc: Exception) {
-                android.util.Log.e("CameraPreview", "Failed to retrieve ProcessCameraProvider", exc)
-            }
-        }, ContextCompat.getMainExecutor(context))
-    }
-
-    val previewView = remember {
-        PreviewView(context).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-        }
-    }
-
-    var activePreview by remember { mutableStateOf<Preview?>(null) }
-    var activeAnalysis by remember { mutableStateOf<ImageAnalysis?>(null) }
-    var boundUseCases by remember { mutableStateOf<List<UseCase>>(emptyList()) }
-
-    // Keep Preview and ImageAnalysis targetRotation synced to live display rotation
-    DisposableEffect(baseContext, hostView, activePreview, activeAnalysis) {
-        val displayManager = baseContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        val listener = object : DisplayManager.DisplayListener {
-            override fun onDisplayChanged(displayId: Int) {
-                val display = previewView.display ?: hostView.display ?: return
-                if (display.displayId == displayId) {
-                    val rot = display.rotation
-                    activePreview?.targetRotation = rot
-                    activeAnalysis?.targetRotation = rot
-                }
-            }
-            override fun onDisplayAdded(displayId: Int) {}
-            override fun onDisplayRemoved(displayId: Int) {}
-        }
-        displayManager?.registerDisplayListener(listener, null)
-        onDispose {
-            displayManager?.unregisterDisplayListener(listener)
-        }
-    }
-
-    // Bind camera use cases only when lifecycle/provider/camera toggle/lens/analysis presence changes
-    LaunchedEffect(lifecycleOwner, cameraProvider, isCameraOn, lensFacing, enableAnalysis) {
-        val provider = cameraProvider ?: return@LaunchedEffect
-        provider.unbindAll()
-        activePreview = null
-        activeAnalysis = null
-        boundUseCases = emptyList()
-
-        if (!isCameraOn) return@LaunchedEffect
-
-        try {
-            val targetRotation = previewView.display?.rotation
-                ?: hostView.display?.rotation
-                ?: Surface.ROTATION_0
-
-            val previewResolutionSelector = ResolutionSelector.Builder()
-                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                .setResolutionStrategy(
-                    ResolutionStrategy(
-                        android.util.Size(1280, 720),
-                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                    )
-                )
-                .build()
-
-            val analysisResolutionSelector = ResolutionSelector.Builder()
-                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                .setResolutionStrategy(
-                    ResolutionStrategy(
-                        android.util.Size(1280, 720),
-                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
-                    )
-                )
-                .build()
-
-            val preview = Preview.Builder()
-                .setResolutionSelector(previewResolutionSelector)
-                .setTargetRotation(targetRotation)
-                .build()
-                .also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
-                }
-
-            val imageAnalysis = if (enableAnalysis) {
-                ImageAnalysis.Builder()
-                    .setResolutionSelector(analysisResolutionSelector)
-                    .setTargetRotation(targetRotation)
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                    .build()
-                    .apply {
-                        setAnalyzer(analysisExecutor) { imageProxy ->
-                            val callback = currentOnVideoFrame
-                            if (callback != null) {
-                                callback(imageProxy)
-                            } else {
-                                imageProxy.close()
-                            }
-                        }
-                    }
-            } else {
-                null
-            }
-
-            val cameraSelector = CameraSelector.Builder()
-                .requireLensFacing(lensFacing)
-                .build()
-
-            val useCases = listOfNotNull(preview, imageAnalysis)
-            provider.bindToLifecycle(
-                lifecycleOwner,
-                cameraSelector,
-                *useCases.toTypedArray()
-            )
-            activePreview = preview
-            activeAnalysis = imageAnalysis
-            boundUseCases = useCases
-        } catch (exc: Exception) {
-            android.util.Log.e("CameraPreview", "Use case binding failed", exc)
-        }
-    }
-
-    DisposableEffect(cameraProvider) {
-        onDispose {
-            if (boundUseCases.isNotEmpty()) {
-                try {
-                    cameraProvider?.unbind(*boundUseCases.toTypedArray())
-                } catch (e: Exception) {
-                    // ignore
-                }
-            }
-        }
-    }
-
-    if (isCameraOn && cameraProvider != null) {
-        AndroidView(
-            factory = { previewView },
-            update = { view ->
-                val rot = view.display?.rotation ?: hostView.display?.rotation
-                if (rot != null) {
-                    activePreview?.targetRotation = rot
-                    activeAnalysis?.targetRotation = rot
-                }
-            },
-            modifier = modifier
-        )
-    } else {
-        Box(
-            modifier = modifier.background(Color.Black),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.VideocamOff,
-                contentDescription = "Camera Off",
-                tint = Color.White.copy(alpha = 0.6f),
-                modifier = Modifier.size(36.dp)
-            )
         }
     }
 }
@@ -1912,15 +1894,19 @@ fun FloatingReactionBubble(reaction: FloatingCallReaction) {
 @Composable
 fun SplitScreenVideoLayout(
     call: CallLogEntity,
-    isScreenSharing: Boolean,
-    remoteVideoFrame: String?,
+    localVideoTrack: VideoTrack? = null,
+    remoteVideoTrack: VideoTrack? = null,
+    eglBaseContext: EglBase.Context? = null,
+    isFrontCamera: Boolean = true,
+    isRemoteCameraOn: Boolean = true,
+    isRemoteMuted: Boolean = false,
+    iceConnectionState: PeerConnection.IceConnectionState = PeerConnection.IceConnectionState.NEW,
     hasCameraPermission: Boolean,
     isCameraOn: Boolean,
-    lensFacing: Int,
     activeFilter: String,
     isMuted: Boolean,
     onRequestPermission: () -> Unit,
-    onVideoFrame: (androidx.camera.core.ImageProxy) -> Unit,
+    onRemoteViewportChanged: (Int, Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1934,14 +1920,22 @@ fun SplitScreenVideoLayout(
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    if (size.width > 0 && size.height > 0) {
+                        onRemoteViewportChanged(size.width, size.height)
+                    }
+                },
             border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White.copy(alpha = 0.15f))
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 RemoteFeedView(
                     participantName = call.participantName,
-                    isScreenSharing = isScreenSharing,
-                    remoteVideoFrame = remoteVideoFrame,
+                    remoteVideoTrack = remoteVideoTrack,
+                    eglBaseContext = eglBaseContext,
+                    isRemoteCameraOn = isRemoteCameraOn,
+                    isRemoteMuted = isRemoteMuted,
+                    iceConnectionState = iceConnectionState,
                     modifier = Modifier.fillMaxSize()
                 )
                 // Participant label overlay
@@ -1962,9 +1956,9 @@ fun SplitScreenVideoLayout(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Icon(
-                        imageVector = Icons.Default.Mic,
-                        contentDescription = "Audio Live",
-                        tint = EmeraldPrimary,
+                        imageVector = if (isRemoteMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                        contentDescription = if (isRemoteMuted) "Audio Muted" else "Audio Live",
+                        tint = if (isRemoteMuted) Color.Red else EmeraldPrimary,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -1983,10 +1977,12 @@ fun SplitScreenVideoLayout(
                 LocalCameraViewContainer(
                     hasPermission = hasCameraPermission,
                     isCameraOn = isCameraOn,
-                    lensFacing = lensFacing,
                     activeFilter = activeFilter,
+                    localVideoTrack = localVideoTrack,
+                    eglBaseContext = eglBaseContext,
+                    isFrontCamera = isFrontCamera,
+                    isOverlay = false,
                     onRequestPermission = onRequestPermission,
-                    onVideoFrame = onVideoFrame,
                     modifier = Modifier.fillMaxSize()
                 )
                 // You label overlay

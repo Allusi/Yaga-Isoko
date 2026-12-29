@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">Yaga Isoko</string>
+    <string name="call_fgs_channel_name">Ongoing Calls &amp; Screen Sharing</string>
+    <string name="call_fgs_channel_desc">Keeps call audio, camera, and screen sharing active securely.</string>
+    <string name="call_fgs_title_active">Yaga Isoko call in progress</string>
+    <string name="call_fgs_title_sharing">Sharing screen on Yaga Isoko</string>
+    <string name="call_fgs_stop_share">Stop sharing</string>
+    <string name="call_share_screen">Share screen</string>
+    <string name="call_stop_share">Stop share</string>
+    <string name="call_diagnostics_title">Call Quality &amp; Network Diagnostics</string>
+    <string name="call_force_ice_restart">Reconnect / ICE Restart</string>
+    <string name="call_group_participants">Participants</string>
 </resources>

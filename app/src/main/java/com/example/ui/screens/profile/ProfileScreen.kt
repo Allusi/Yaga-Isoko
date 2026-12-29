@@ -47,6 +47,8 @@ fun ProfileScreen(
     onOpenMyOrders: () -> Unit,
     onResetOnboarding: () -> Unit,
     onOpenCreateSellerProfile: (() -> Unit)? = null,
+    pendingGiftsCount: Int = 0,
+    onOpenMyGifts: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -398,6 +400,59 @@ fun ProfileScreen(
                             Column {
                                 Text(strings.myOrdersTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(strings.myOrdersSubtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                    // My Gifts & Wishlist Shortcut
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clickable { onOpenMyGifts() }
+                            .testTag("profile_gifts_shortcut"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = GoldAccent.copy(alpha = 0.18f),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = Color(0xFFB45309))
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(strings.myGiftsTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    if (pendingGiftsCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = GoldAccent
+                                        ) {
+                                            Text(
+                                                text = "$pendingGiftsCount NEW",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.Black,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(strings.myGiftsSubtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -18,14 +18,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Verified
@@ -37,11 +41,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +58,7 @@ import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.TextSecondaryLight
 import kotlinx.coroutines.delay
 
@@ -72,10 +80,14 @@ fun ChannelPostCard(
     onToggleSave: () -> Unit,
     onToggleFollow: () -> Unit,
     onOpenChannel: () -> Unit,
+    onOpenImage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalHapticsEnabled.current
     val totalLikes = post.initialLikes + (if (isLoved) 1 else 0)
     val totalShares = post.initialShares + extraShares
+    val isTrending = totalLikes >= 150 && !post.isPinned
 
     var expandedText by remember(post.postId) { mutableStateOf(false) }
     var showDoubleTapHeart by remember(post.postId) { mutableStateOf(false) }
@@ -98,14 +110,18 @@ fun ChannelPostCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+            width = if (post.isPinned) 1.3.dp else 1.dp,
+            color = if (post.isPinned) GoldAccent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = modifier
             .fillMaxWidth()
-            .pointerInput(post.postId, isLoved) {
+            .pointerInput(post.postId, isLoved, hapticsEnabled) {
                 detectTapGestures(
                     onDoubleTap = {
+                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (!isLoved) onToggleLove()
                         showDoubleTapHeart = true
                     }
@@ -114,7 +130,40 @@ fun ChannelPostCard(
             .testTag("channel_post_card_${post.postId}")
     ) {
         Box {
-            Column(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) {
+            Column(modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)) {
+                if (post.isPinned) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .padding(bottom = 8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = GoldAccent.copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PushPin,
+                                    contentDescription = "Pinned Broadcast",
+                                    tint = Color(0xFFB45309),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "PINNED BROADCAST",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFB45309),
+                                    letterSpacing = 0.5.sp
+                                )
+                            }
+                        }
+                    }
+                }
                 // 1. Facebook-style Post Header
                 Row(
                     modifier = Modifier
@@ -197,22 +246,42 @@ fun ChannelPostCard(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
-                            if (post.isPinned) {
-                                Icon(
-                                    imageVector = Icons.Default.PushPin,
-                                    contentDescription = "Pinned Post",
-                                    tint = GoldAccent,
-                                    modifier = Modifier.size(12.dp)
-                                )
+                            if (isTrending) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = GoldAccent.copy(alpha = 0.16f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = "Trending",
+                                            tint = Color(0xFFB45309),
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "Trending",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFB45309)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
                     if (showFollowInHeader && !isFollowed) {
                         TextButton(
-                            onClick = onToggleFollow,
+                            onClick = {
+                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleFollow()
+                            },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text(
                                 text = "+ Follow",
@@ -224,7 +293,10 @@ fun ChannelPostCard(
                     }
 
                     IconButton(
-                        onClick = onToggleSave,
+                        onClick = {
+                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleSave()
+                        },
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
@@ -264,16 +336,17 @@ fun ChannelPostCard(
                     )
                 }
 
-                // 3. Optional Rich Media Image
+                // 3. Optional Rich Media Image (tap to expand lightbox)
                 if (post.imageRes != null || post.imageUrl.isNotBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
-                            .height(196.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onOpenImage() }
                     ) {
                         if (post.imageRes != null) {
                             Image(
@@ -288,6 +361,22 @@ fun ChannelPostCard(
                                 contentDescription = post.categoryTag,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.Black.copy(alpha = 0.52f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInFull,
+                                contentDescription = "Expand photo",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(6.dp)
+                                    .size(14.dp)
                             )
                         }
                     }
@@ -371,7 +460,10 @@ fun ChannelPostCard(
                 ) {
                     // Love Button
                     TextButton(
-                        onClick = onToggleLove,
+                        onClick = {
+                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleLove()
+                        },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -397,7 +489,10 @@ fun ChannelPostCard(
 
                     // Comment Button
                     TextButton(
-                        onClick = onOpenComments,
+                        onClick = {
+                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenComments()
+                        },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -421,7 +516,10 @@ fun ChannelPostCard(
 
                     // Share Button
                     TextButton(
-                        onClick = onShare,
+                        onClick = {
+                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onShare()
+                        },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -860,6 +958,23 @@ fun ChannelCommentsSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
+            // Quick Comment Suggestions when draft is empty
+            AnimatedVisibility(visible = commentDraft.isEmpty()) {
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val quickPrompts = listOf("Murakoze! 🙏", "Still available?", "Price in BIF?", "Great update! 🔥")
+                    items(quickPrompts) { prompt ->
+                        SuggestionChip(
+                            onClick = { commentDraft = prompt },
+                            label = { Text(prompt, fontSize = 11.5.sp, fontWeight = FontWeight.Medium) },
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                    }
+                }
+            }
+
             // Sticky Comment Input Bar
             Row(
                 modifier = Modifier
@@ -900,6 +1015,16 @@ fun ChannelCommentsSheet(
                     onValueChange = { commentDraft = it },
                     placeholder = { Text("Write a public comment...", fontSize = 13.sp) },
                     maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            val trimmed = commentDraft.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onSubmitComment(trimmed)
+                                commentDraft = ""
+                            }
+                        }
+                    ),
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .weight(1f)

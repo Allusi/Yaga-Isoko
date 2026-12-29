@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.RemoveRedEye
@@ -278,7 +279,8 @@ fun EnhancedStatusFeedCard(
     onOpen: () -> Unit,
     onToggleLove: () -> Unit,
     onQuickReply: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteStory: (() -> Unit)? = null
 ) {
     val formatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val timeStr = remember(story.timestamp) { formatter.format(Date(story.timestamp)) }
@@ -381,7 +383,21 @@ fun EnhancedStatusFeedCard(
                     }
                 }
 
-                if (!isViewed && !story.isMyStory) {
+                if (story.isMyStory && onDeleteStory != null) {
+                    IconButton(
+                        onClick = onDeleteStory,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("delete_story_${story.storyId}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Delete status",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                } else if (!isViewed && !story.isMyStory) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = EmeraldContainer

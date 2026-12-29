@@ -50,7 +50,8 @@ fun CreateSellerProfileDialog(
         businessHours: String,
         businessPhone: String,
         businessBio: String,
-        storeLogoBytes: ByteArray?
+        storeLogoBytes: ByteArray?,
+        onResult: (syncedToCloud: Boolean, errorMessage: String?) -> Unit
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -97,6 +98,7 @@ fun CreateSellerProfileDialog(
     var attemptSubmitted by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var isSuccess by remember { mutableStateOf(false) }
+    var syncWarningMessage by remember { mutableStateOf<String?>(null) }
 
     val nameError = remember(storeName, attemptSubmitted) {
         if (!attemptSubmitted) null
@@ -226,7 +228,7 @@ fun CreateSellerProfileDialog(
                     }
                 }
 
-                if (isSaving || isSuccess) {
+                if (isSaving || isSuccess || syncWarningMessage != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -238,41 +240,108 @@ fun CreateSellerProfileDialog(
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.padding(24.dp)
                         ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    color = EmeraldPrimary,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(48.dp)
-                                )
-                                Text(
-                                    text = if (isEditing) "Updating your Seller Hub profile..." else "Saving your Seller Hub profile...",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Syncing dedicated storefront identity independently from your personal profile.",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = EmeraldPrimary,
-                                    modifier = Modifier.size(60.dp)
-                                )
-                                Text(
-                                    text = if (isEditing) "Seller Profile Updated!" else "Seller Hub Profile Created!",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 17.sp,
-                                    color = EmeraldDark
-                                )
-                                Text(
-                                    text = "Your independent store profile is live on Isoko.",
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            when {
+                                isSaving -> {
+                                    CircularProgressIndicator(
+                                        color = EmeraldPrimary,
+                                        strokeWidth = 3.dp,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Text(
+                                        text = if (isEditing) "Updating your Seller Hub profile..." else "Saving your Seller Hub profile...",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Saving independently and syncing your shop to Supabase.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                syncWarningMessage != null -> {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudOff,
+                                        contentDescription = null,
+                                        tint = GoldAccent,
+                                        modifier = Modifier.size(56.dp)
+                                    )
+                                    Text(
+                                        text = "Saved Locally — Cloud Sync Pending",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = syncWarningMessage ?: "Could not reach Supabase right now.",
+                                        fontSize = 12.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onDismiss,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                        ) {
+                                            Text("Continue", fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                syncWarningMessage = null
+                                                isSaving = true
+                                                onSaveSellerProfile(
+                                                    storeName.trim(),
+                                                    selectedCategory.trim(),
+                                                    storeAddress.trim(),
+                                                    storeHours.trim(),
+                                                    storePhone.trim(),
+                                                    storeBio.trim(),
+                                                    selectedLogoBytes
+                                                ) { synced, err ->
+                                                    isSaving = false
+                                                    if (synced) {
+                                                        isSuccess = true
+                                                        coroutineScope.launch {
+                                                            delay(900)
+                                                            onDismiss()
+                                                        }
+                                                    } else {
+                                                        syncWarningMessage = err ?: "Cloud sync still failing. Your shop will auto-sync once connected."
+                                                    }
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Retry Sync", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldPrimary,
+                                        modifier = Modifier.size(60.dp)
+                                    )
+                                    Text(
+                                        text = if (isEditing) "Seller Profile Saved to Cloud!" else "Seller Hub Profile Created!",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 17.sp,
+                                        color = EmeraldDark
+                                    )
+                                    Text(
+                                        text = "Your shop is backed up to Supabase and stays on your account across logins.",
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -561,22 +630,27 @@ fun CreateSellerProfileDialog(
                                 onClick = {
                                     attemptSubmitted = true
                                     if (!hasErrors) {
+                                        syncWarningMessage = null
                                         isSaving = true
-                                        coroutineScope.launch {
-                                            onSaveSellerProfile(
-                                                storeName.trim(),
-                                                selectedCategory.trim(),
-                                                storeAddress.trim(),
-                                                storeHours.trim(),
-                                                storePhone.trim(),
-                                                storeBio.trim(),
-                                                selectedLogoBytes
-                                            )
-                                            delay(700)
+                                        onSaveSellerProfile(
+                                            storeName.trim(),
+                                            selectedCategory.trim(),
+                                            storeAddress.trim(),
+                                            storeHours.trim(),
+                                            storePhone.trim(),
+                                            storeBio.trim(),
+                                            selectedLogoBytes
+                                        ) { synced, err ->
                                             isSaving = false
-                                            isSuccess = true
-                                            delay(900)
-                                            onDismiss()
+                                            if (synced) {
+                                                isSuccess = true
+                                                coroutineScope.launch {
+                                                    delay(900)
+                                                    onDismiss()
+                                                }
+                                            } else {
+                                                syncWarningMessage = err ?: "Could not reach Supabase right now. Your shop will auto-sync when online."
+                                            }
                                         }
                                     }
                                 },

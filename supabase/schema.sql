@@ -268,10 +268,13 @@ CREATE POLICY "Allow public update negotiations" ON public.negotiations FOR UPDA
 -- Create buckets for media uploads, product images, and profile avatars
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES 
-    ('media_uploads', 'media_uploads', true, 52428800, ARRAY['image/png', 'image/jpeg', 'image/webp', 'audio/mp4', 'application/pdf']),
+    ('media_uploads', 'media_uploads', true, 104857600, NULL),
     ('product_images', 'product_images', true, 20971520, ARRAY['image/png', 'image/jpeg', 'image/webp']),
     ('avatars', 'avatars', true, 10485760, ARRAY['image/png', 'image/jpeg', 'image/webp'])
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (id) DO UPDATE SET
+    public = EXCLUDED.public,
+    file_size_limit = EXCLUDED.file_size_limit,
+    allowed_mime_types = EXCLUDED.allowed_mime_types;
 
 -- Storage Policies for Public Access
 DROP POLICY IF EXISTS "Public Read Access for Media Uploads" ON storage.objects;

@@ -46,6 +46,7 @@ fun GroupInfoScreen(
     onUpdateGroupMembers: (conversationId: String, memberIds: String, adminIds: String, count: Int) -> Unit,
     onUpdateGroupDetails: (conversationId: String, title: String, description: String) -> Unit,
     onStartCall: (name: String, phone: String, isVideo: Boolean) -> Unit,
+    onStartGroupCall: (conversationId: String, groupTitle: String, memberPhones: List<String>, isVideo: Boolean) -> Unit = { _, _, _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onMediaClick: (mediaUrl: String, mediaType: String) -> Unit = { _, _ -> },
@@ -149,7 +150,18 @@ fun GroupInfoScreen(
                                     .background(EmeraldContainer)
                                     .border(2.dp, EmeraldPrimary, CircleShape)
                             ) {
-                                Icon(Icons.Default.Groups, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(56.dp))
+                                if (conversation.groupAvatar.isNotBlank()) {
+                                    Image(
+                                        painter = rememberAsyncImagePainter(conversation.groupAvatar),
+                                        contentDescription = title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    Icon(Icons.Default.Groups, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(56.dp))
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(14.dp))
@@ -198,13 +210,13 @@ fun GroupInfoScreen(
                                 GroupActionChip(
                                     icon = Icons.Default.Phone,
                                     label = "Audio",
-                                    onClick = { onStartCall(title, conversation.participantPhone, false) },
+                                    onClick = { onStartGroupCall(conversation.conversationId, title, memberList.toList(), false) },
                                     testTag = "group_info_audio_call_button"
                                 )
                                 GroupActionChip(
                                     icon = Icons.Default.Videocam,
                                     label = "Video",
-                                    onClick = { onStartCall(title, conversation.participantPhone, true) },
+                                    onClick = { onStartGroupCall(conversation.conversationId, title, memberList.toList(), true) },
                                     testTag = "group_info_video_call_button"
                                 )
                                 GroupActionChip(

@@ -20,8 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +48,10 @@ import com.example.ui.screens.profile.EditProfileDialog
 import com.example.ui.screens.profile.MyOrdersScreen
 import com.example.ui.screens.profile.ProfileScreen
 import com.example.ui.screens.profile.SettingsScreen
+import com.example.data.local.entity.GiftRecipientTarget
+import com.example.ui.screens.gifts.GiftComposerDialog
+import com.example.ui.screens.gifts.GiftUnwrapDialog
+import com.example.ui.screens.gifts.MyGiftsScreen
 import com.example.ui.screens.updates.CreateStoryDialog
 import com.example.ui.screens.updates.StoryViewerDialog
 import com.example.ui.screens.updates.UpdatesLocalStore
@@ -54,6 +60,9 @@ import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalDataSaverMode
+import com.example.ui.theme.LocalEnterToSendPolicy
+import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalMediaAutoDownloadPolicy
 import com.example.ui.theme.YagaIsokoTheme
 import com.example.ui.theme.stringsForLanguage
@@ -71,6 +80,13 @@ fun YagaApp(
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
     val activeStories by viewModel.activeStories.collectAsStateWithLifecycle()
+    val remoteChannels by viewModel.remoteChannels.collectAsStateWithLifecycle()
+    val remoteChannelPosts by viewModel.remoteChannelPosts.collectAsStateWithLifecycle()
+    val remoteChannelComments by viewModel.remoteChannelComments.collectAsStateWithLifecycle()
+    val lastUpdatesSyncTimeMs by viewModel.lastUpdatesSyncTimeMs.collectAsStateWithLifecycle()
+    val isUpdatesSyncing by viewModel.isUpdatesSyncing.collectAsStateWithLifecycle()
+    val isPublishingStory by viewModel.isPublishingStory.collectAsStateWithLifecycle()
+    val updatesStatusMessage by viewModel.updatesStatusMessage.collectAsStateWithLifecycle()
     val appContext = LocalContext.current
     val updatesStore = remember(appContext) { UpdatesLocalStore(appContext) }
     var lovedStoryIds by remember { mutableStateOf(updatesStore.getLovedStoryIds()) }
@@ -85,7 +101,10 @@ fun YagaApp(
     val showCreateSellerProfile by viewModel.showCreateSellerProfileDialog.collectAsStateWithLifecycle()
     val showCreateStory by viewModel.showCreateStoryDialog.collectAsStateWithLifecycle()
     val showCreateGroup by viewModel.showCreateGroupDialog.collectAsStateWithLifecycle()
+    val createGroupPreselectedPhones by viewModel.createGroupPreselectedPhones.collectAsStateWithLifecycle()
     val showYagaAi by viewModel.showYagaAiScreen.collectAsStateWithLifecycle()
+    val yagaAiLaunchScope by viewModel.yagaAiLaunchScope.collectAsStateWithLifecycle()
+    val yagaAiLaunchQuery by viewModel.yagaAiLaunchQuery.collectAsStateWithLifecycle()
     val showFriendRequests by viewModel.showFriendRequestsDialog.collectAsStateWithLifecycle()
     val showAddFriend by viewModel.showAddFriendDialog.collectAsStateWithLifecycle()
     val showYagaFriends by viewModel.showYagaFriendsPage.collectAsStateWithLifecycle()
@@ -103,15 +122,38 @@ fun YagaApp(
     val showMyOrders by viewModel.showMyOrders.collectAsStateWithLifecycle()
     val showInquiriesInbox by viewModel.showInquiriesInbox.collectAsStateWithLifecycle()
     val orders by viewModel.orders.collectAsStateWithLifecycle()
+    val gifts by viewModel.gifts.collectAsStateWithLifecycle()
+    val showMyGiftsScreen by viewModel.showMyGiftsScreen.collectAsStateWithLifecycle()
+    val showGiftComposerDialog by viewModel.showGiftComposerDialog.collectAsStateWithLifecycle()
+    val giftComposerProduct by viewModel.giftComposerProduct.collectAsStateWithLifecycle()
+    val giftComposerRecipient by viewModel.giftComposerRecipient.collectAsStateWithLifecycle()
+    val activeGiftToUnwrap by viewModel.activeGiftToUnwrap.collectAsStateWithLifecycle()
+    val pendingGiftsToUnwrapCount = remember(gifts, currentUser?.userId) {
+        val myId = currentUser?.userId.orEmpty()
+        gifts.count {
+            it.status == "PENDING_RECIPIENT" &&
+                (it.recipientId == myId || (myId.isNotBlank() && it.senderId != myId))
+        }
+    }
     val showEditProfileDialog by viewModel.showEditProfileDialog.collectAsStateWithLifecycle()
     val profileSetupError by viewModel.profileSetupError.collectAsStateWithLifecycle()
     val currency by viewModel.currency.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
     val region by viewModel.region.collectAsStateWithLifecycle()
+    val dynamicColorsEnabled by viewModel.dynamicColorsEnabled.collectAsStateWithLifecycle()
+    val fontScaleMode by viewModel.fontScaleMode.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val chatAlerts by viewModel.chatAlerts.collectAsStateWithLifecycle()
     val marketAlerts by viewModel.marketAlerts.collectAsStateWithLifecycle()
+    val friendAlerts by viewModel.friendAlerts.collectAsStateWithLifecycle()
+    val soundAndVibration by viewModel.soundAndVibration.collectAsStateWithLifecycle()
+    val hideNotificationPreviews by viewModel.hideNotificationPreviews.collectAsStateWithLifecycle()
     val mediaAutoDownload by viewModel.mediaAutoDownload.collectAsStateWithLifecycle()
+    val dataSaverMode by viewModel.dataSaverMode.collectAsStateWithLifecycle()
+    val enterToSend by viewModel.enterToSend.collectAsStateWithLifecycle()
+    val typingIndicatorsEnabled by viewModel.typingIndicatorsEnabled.collectAsStateWithLifecycle()
+    val hapticsEnabled by viewModel.hapticsEnabled.collectAsStateWithLifecycle()
+    val isSyncingAll by viewModel.isSyncingAll.collectAsStateWithLifecycle()
     val isBackingUp by viewModel.isBackingUp.collectAsStateWithLifecycle()
     val isRestoring by viewModel.isRestoring.collectAsStateWithLifecycle()
     val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
@@ -125,10 +167,27 @@ fun YagaApp(
         else -> false // Light theme by default
     }
 
-    YagaIsokoTheme(darkTheme = isDarkTheme) {
+    val baseDensity = LocalDensity.current
+    val appFontMultiplier = when (fontScaleMode) {
+        "COMPACT" -> 0.90f
+        "LARGE" -> 1.15f
+        else -> 1.0f
+    }
+
+    YagaIsokoTheme(
+        darkTheme = isDarkTheme,
+        dynamicColor = dynamicColorsEnabled
+    ) {
         CompositionLocalProvider(
+            LocalDensity provides Density(
+                density = baseDensity.density,
+                fontScale = baseDensity.fontScale * appFontMultiplier
+            ),
             LocalAppStrings provides stringsForLanguage(language),
-            LocalMediaAutoDownloadPolicy provides mediaAutoDownload
+            LocalMediaAutoDownloadPolicy provides mediaAutoDownload,
+            LocalEnterToSendPolicy provides enterToSend,
+            LocalHapticsEnabled provides hapticsEnabled,
+            LocalDataSaverMode provides dataSaverMode
         ) {
             val strings = LocalAppStrings.current
             Surface(
@@ -155,6 +214,9 @@ fun YagaApp(
                 showSettingsScreen ||
                 showSellerDashboard ||
                 showMyOrders ||
+                showMyGiftsScreen ||
+                showGiftComposerDialog ||
+                activeGiftToUnwrap != null ||
                 showYagaFriends ||
                 showCallLogs ||
                 currentTab != 0 ||
@@ -463,15 +525,31 @@ fun YagaApp(
                             stories = activeStories,
                             currentUser = currentUser,
                             onOpenStory = { story ->
+                                val alreadyViewed = updatesStore.getViewedStoryIds().contains(story.storyId)
                                 updatesStore.markStoryViewed(story.storyId)
-                                viewModel.openStory(story)
+                                viewModel.openStory(story, alreadyViewed = alreadyViewed)
                             },
                             onCreateStory = { viewModel.toggleCreateStoryDialog(true) },
                             onReplyToStory = { story, reply -> viewModel.replyToStory(story, reply) },
                             lovedStoryIdsOverride = lovedStoryIds,
                             onToggleLoveStoryOverride = { storyId ->
                                 lovedStoryIds = updatesStore.toggleLoveStory(storyId)
-                            }
+                            },
+                            isSyncing = isUpdatesSyncing,
+                            lastSyncedAtMs = lastUpdatesSyncTimeMs,
+                            statusMessage = updatesStatusMessage,
+                            onClearStatusMessage = { viewModel.clearUpdatesStatusMessage() },
+                            onRefreshUpdates = { viewModel.refreshUpdates(forceRetry = true) },
+                            onDeleteStory = { story -> viewModel.deleteStory(story) },
+                            remoteChannels = remoteChannels,
+                            remotePosts = remoteChannelPosts,
+                            remoteCommentsByPost = remoteChannelComments,
+                            onCreateChannelRemote = { chan -> viewModel.createPublicChannel(chan) },
+                            onPublishChannelPostRemote = { post -> viewModel.publishChannelPost(post) },
+                            onSubmitChannelCommentRemote = { postId, comment -> viewModel.submitChannelComment(postId, comment) },
+                            onSyncChannelFollowRemote = { chanId, nextCount -> viewModel.syncChannelFollow(chanId, nextCount) },
+                            onSyncPostEngagementRemote = { postId, likes, shares -> viewModel.syncChannelPostEngagement(postId, likes, shares) },
+                            onOpenDatingChat = { match, icebreaker -> viewModel.openDatingMatchChat(match, icebreaker) }
                         )
 
                         3 -> ProfileScreen(
@@ -487,6 +565,10 @@ fun YagaApp(
                                 viewModel.refreshBuyerOrders()
                                 viewModel.toggleMyOrders(true)
                             },
+                            pendingGiftsCount = pendingGiftsToUnwrapCount,
+                            onOpenMyGifts = {
+                                viewModel.toggleMyGiftsScreen(true)
+                            },
                             onResetOnboarding = { viewModel.logoutAndReset() }
                         )
                     }
@@ -497,24 +579,52 @@ fun YagaApp(
             if (showSettingsScreen) {
                 SettingsScreen(
                     user = currentUser,
+                    sellerProfile = sellerProfile,
                     currency = currency,
                     language = language,
                     region = region,
                     themeMode = themeMode,
+                    dynamicColorsEnabled = dynamicColorsEnabled,
+                    fontScaleMode = fontScaleMode,
                     notificationsEnabled = notificationsEnabled,
                     chatAlerts = chatAlerts,
                     marketAlerts = marketAlerts,
+                    friendAlerts = friendAlerts,
+                    soundAndVibration = soundAndVibration,
+                    hideNotificationPreviews = hideNotificationPreviews,
                     mediaAutoDownload = mediaAutoDownload,
+                    dataSaverMode = dataSaverMode,
+                    enterToSend = enterToSend,
+                    typingIndicatorsEnabled = typingIndicatorsEnabled,
+                    hapticsEnabled = hapticsEnabled,
                     onCurrencyChange = { c -> viewModel.setCurrency(c) },
                     onLanguageChange = { l -> viewModel.setLanguage(l) },
                     onRegionChange = { r -> viewModel.setRegion(r) },
                     onThemeModeChange = { mode -> viewModel.setThemeMode(mode) },
+                    onDynamicColorsChange = { enabled -> viewModel.setDynamicColorsEnabled(enabled) },
+                    onFontScaleModeChange = { mode -> viewModel.setFontScaleMode(mode) },
                     onToggleNotifications = { n -> viewModel.toggleNotifications(n) },
                     onToggleChatAlerts = { a -> viewModel.toggleChatAlerts(a) },
                     onToggleMarketAlerts = { m -> viewModel.toggleMarketAlerts(m) },
+                    onToggleFriendAlerts = { f -> viewModel.toggleFriendAlerts(f) },
+                    onToggleSoundAndVibration = { s -> viewModel.toggleSoundAndVibration(s) },
+                    onToggleHidePreviews = { h -> viewModel.toggleHideNotificationPreviews(h) },
                     onMediaDownloadChange = { d -> viewModel.setMediaAutoDownload(d) },
+                    onToggleDataSaver = { ds -> viewModel.toggleDataSaverMode(ds) },
+                    onToggleEnterToSend = { e -> viewModel.setEnterToSend(e) },
+                    onToggleTypingIndicators = { t -> viewModel.setTypingIndicatorsEnabled(t) },
+                    onToggleHaptics = { h -> viewModel.setHapticsEnabled(h) },
                     onTogglePrivacy = { setting -> viewModel.togglePrivacySetting(setting) },
                     onEditProfileClick = { viewModel.toggleEditProfileDialog(true) },
+                    onOpenSellerHub = {
+                        viewModel.toggleSettingsScreen(false)
+                        viewModel.toggleSellerDashboard(true)
+                    },
+                    onOpenMyOrders = {
+                        viewModel.toggleSettingsScreen(false)
+                        viewModel.refreshBuyerOrders()
+                        viewModel.toggleMyOrders(true)
+                    },
                     onResetOnboarding = {
                         viewModel.logoutAndReset()
                     },
@@ -523,6 +633,7 @@ fun YagaApp(
                     },
                     isBackingUp = isBackingUp,
                     isRestoring = isRestoring,
+                    isSyncingAll = isSyncingAll,
                     backupStatusMessage = backupStatusMessage,
                     autoBackupWifiOnly = autoBackupWifiOnly,
                     cacheSizeBytes = appCacheSizeBytes,
@@ -540,6 +651,12 @@ fun YagaApp(
                     },
                     onRestoreNow = {
                         viewModel.triggerChatRestore { _, _ -> }
+                    },
+                    onSyncAllNow = {
+                        viewModel.syncEverythingNow { _, _ -> }
+                    },
+                    onResetPreferences = {
+                        viewModel.resetPreferencesToDefaults()
                     },
                     onDismissBackupStatus = {
                         viewModel.clearBackupStatusMessage()
@@ -610,10 +727,38 @@ fun YagaApp(
                     onBack = { viewModel.toggleMyOrders(false) }
                 )
             }
+            if (showYagaAi) {
+                com.example.ui.screens.chat.YagaAiScreen(
+                    onBack = { viewModel.toggleYagaAiScreen(false) },
+                    preferredCurrency = currency,
+                    initialScope = yagaAiLaunchScope,
+                    initialQuery = yagaAiLaunchQuery,
+                    onConsumeInitialQuery = { viewModel.consumeYagaAiLaunchQuery() },
+                    onOpenProduct = { product -> viewModel.openProductDetail(product) },
+                    onAddToCart = { product -> viewModel.addToCart(product, 1) },
+                    onChatWithSeller = { product -> viewModel.startProductInquiry(product) },
+                    onChatWithShop = { shop ->
+                        viewModel.openDirectShopChat(
+                            sellerId = shop.sellerId,
+                            ownerUserId = shop.ownerUserId,
+                            storeName = shop.storeName,
+                            storePhone = shop.phone,
+                            storeLogoUrl = shop.logoUrl
+                        )
+                    },
+                    onBrowseMarketplaceCategory = { cat ->
+                        viewModel.toggleYagaAiScreen(false)
+                        viewModel.setSelectedCategory(cat)
+                        viewModel.selectTab(1)
+                    }
+                )
+            }
+
             activeConversationId?.let { convId ->
                 val activeConv = conversations.firstOrNull { it.conversationId == convId }
                 val messagesFlow = remember(convId) { viewModel.getMessagesForConversation(convId) }
                 val activeMessages by messagesFlow.collectAsStateWithLifecycle(emptyList())
+                val mediaTransfers by viewModel.mediaTransfers.collectAsStateWithLifecycle()
 
                 LaunchedEffect(convId, activeMessages) {
                     if (activeMessages.any { !it.isOutgoing && it.status != "READ" }) {
@@ -628,9 +773,18 @@ fun YagaApp(
                     orders = orders,
                     currentUser = currentUser,
                     negotiations = negotiations,
+                    mediaTransfers = mediaTransfers,
                     onSendMessage = { text, mediaUrl, mediaType -> viewModel.sendMessage(convId, text, mediaUrl, mediaType) },
+                    onRetryMessageSend = { msgId -> viewModel.retryMessageSend(msgId) },
+                    onCancelMediaUpload = { msgId -> viewModel.cancelMediaUpload(msgId) },
+                    onDownloadMedia = { msgId, url, type, fileName ->
+                        viewModel.downloadChatMedia(msgId, url, type, fileName)
+                    },
                     onToggleReaction = { msgId, emoji -> viewModel.toggleMessageReaction(msgId, emoji) },
                     onStartCall = { name, phone, isVideo -> viewModel.startCall(name, phone, isVideo) },
+                    onStartGroupCall = { convId, title, memberPhones, isVideo ->
+                        viewModel.startGroupCall(convId, title, memberPhones, isVideo)
+                    },
                     onUpdateGroupMembers = { id, members, admins, count -> viewModel.updateGroupMembers(id, members, admins, count) },
                     onUpdateGroupDetails = { id, title, desc -> viewModel.updateGroupDetails(id, title, desc) },
                     onOrderClick = { order -> viewModel.toggleOrderTracking(true, order) },
@@ -660,7 +814,24 @@ fun YagaApp(
                     friendRequests = friendRequests,
                     preferredCurrency = currency,
                     defaultRegion = region,
+                    gifts = gifts,
+                    onSendGiftClick = { target ->
+                        viewModel.openGiftComposer(product = null, recipient = target)
+                    },
+                    onOpenGift = { gift ->
+                        viewModel.openGiftUnwrap(gift)
+                    },
+                    onTogglePin = { viewModel.togglePinConversation(convId) },
+                    onSendFriendRequest = { phone, name -> viewModel.sendFriendRequest(phone, name) },
+                    onLoadContactDetails = { participantId, phone ->
+                        viewModel.loadContactProfileDetails(participantId, phone)
+                    },
                     onOpenConversation = { targetConvId -> viewModel.openConversation(targetConvId) },
+                    onEditMessage = { msgId, newText -> viewModel.editMessage(convId, msgId, newText) },
+                    onDeleteMessage = { msgId -> viewModel.deleteMessage(convId, msgId) },
+                    onForwardMessage = { targetConvId, text, mediaUrl, mediaType ->
+                        viewModel.sendMessage(targetConvId, text, mediaUrl, mediaType)
+                    },
                     onBack = { viewModel.closeConversation() }
                 )
             }
@@ -722,6 +893,9 @@ fun YagaApp(
                         )
                     },
                     onChatSeller = { viewModel.startProductInquiry(currentProduct) },
+                    onSendAsGift = {
+                        viewModel.openGiftComposer(product = currentProduct, recipient = null)
+                    },
                     onOpenMyOrders = {
                         viewModel.refreshBuyerOrders()
                         viewModel.toggleMyOrders(true)
@@ -739,8 +913,9 @@ fun YagaApp(
                     allStories = activeStories,
                     lovedStoryIds = lovedStoryIds,
                     onSelectStory = { nextStory ->
+                        val alreadyViewed = updatesStore.getViewedStoryIds().contains(nextStory.storyId)
                         updatesStore.markStoryViewed(nextStory.storyId)
-                        viewModel.openStory(nextStory)
+                        viewModel.openStory(nextStory, alreadyViewed = alreadyViewed)
                     },
                     onToggleLoveStory = { storyId ->
                         lovedStoryIds = updatesStore.toggleLoveStory(storyId)
@@ -748,7 +923,10 @@ fun YagaApp(
                     onReply = { targetStory, reply ->
                         viewModel.replyToStory(targetStory, reply)
                     },
-                    onDismiss = { viewModel.closeStory() }
+                    onDismiss = { viewModel.closeStory() },
+                    onDeleteStory = { targetStory ->
+                        viewModel.deleteStory(targetStory)
+                    }
                 )
             }
 
@@ -765,7 +943,7 @@ fun YagaApp(
             if (showCreateSellerProfile) {
                 CreateSellerProfileDialog(
                     existingSellerProfile = sellerProfile,
-                    onSaveSellerProfile = { name, cat, addr, hours, phone, bio, logoBytes ->
+                    onSaveSellerProfile = { name, cat, addr, hours, phone, bio, logoBytes, onResult ->
                         viewModel.createSellerProfile(
                             businessName = name,
                             businessCategory = cat,
@@ -773,7 +951,8 @@ fun YagaApp(
                             businessHours = hours,
                             businessPhone = phone,
                             businessBio = bio,
-                            storeLogoBytes = logoBytes
+                            storeLogoBytes = logoBytes,
+                            onComplete = onResult
                         )
                     },
                     onDismiss = { viewModel.toggleCreateSellerProfileDialog(false) }
@@ -795,17 +974,8 @@ fun YagaApp(
                     onPostStory = { caption, mediaUri, backdropTheme ->
                         viewModel.postStory(caption, mediaUri, backdropTheme)
                     },
-                    onDismiss = { viewModel.toggleCreateStoryDialog(false) }
-                )
-            }
-
-            if (showCreateGroup) {
-                com.example.ui.screens.chat.CreateGroupDialog(
-                    friendRequests = friendRequests,
-                    onCreateGroup = { title, desc, friends, phones ->
-                        viewModel.createGroupConversation(title, desc, friends, phones)
-                    },
-                    onDismiss = { viewModel.toggleCreateGroupDialog(false) }
+                    onDismiss = { viewModel.toggleCreateStoryDialog(false) },
+                    isPublishing = isPublishingStory
                 )
             }
 
@@ -843,35 +1013,190 @@ fun YagaApp(
                     onOpenChatWithUser = { user ->
                         viewModel.openChatWithUser(user)
                     },
+                    onSendGift = { target ->
+                        viewModel.openGiftComposer(product = null, recipient = target)
+                    },
+                    onCreateGroup = { preselectedPhones ->
+                        viewModel.toggleCreateGroupDialog(true, preselectedPhones)
+                    },
                     onBack = { viewModel.toggleYagaFriendsPage(false) }
                 )
             }
 
+            if (showCreateGroup) {
+                com.example.ui.screens.chat.CreateGroupDialog(
+                    friendRequests = friendRequests,
+                    conversations = conversations,
+                    initialSelectedPhones = createGroupPreselectedPhones,
+                    currentUserPhone = currentUser?.phone ?: "",
+                    onCreateGroup = { title, desc, friends, extraPhones, selectedMemberPhones, avatarUri ->
+                        viewModel.createGroupConversation(
+                            title = title,
+                            description = desc,
+                            selectedFriends = friends,
+                            extraPhones = extraPhones,
+                            selectedMemberPhones = selectedMemberPhones,
+                            avatarUri = avatarUri
+                        )
+                    },
+                    onDismiss = { viewModel.toggleCreateGroupDialog(false) }
+                )
+            }
+
+            if (showMyGiftsScreen) {
+                MyGiftsScreen(
+                    gifts = gifts,
+                    products = products,
+                    currentUserId = currentUser?.userId.orEmpty(),
+                    preferredCurrency = currency,
+                    onOpenGift = { gift -> viewModel.openGiftUnwrap(gift) },
+                    onSendNewGift = { viewModel.openGiftComposer() },
+                    onOpenProduct = { product -> viewModel.openProductDetail(product) },
+                    onToggleFavorite = { product -> viewModel.toggleProductFavorite(product) },
+                    onRefresh = { viewModel.refreshGifts() },
+                    onBack = { viewModel.toggleMyGiftsScreen(false) }
+                )
+            }
+
+            if (showGiftComposerDialog) {
+                GiftComposerDialog(
+                    initialProduct = giftComposerProduct,
+                    initialRecipient = giftComposerRecipient,
+                    products = products,
+                    conversations = conversations,
+                    friendRequests = friendRequests,
+                    currentUser = currentUser,
+                    preferredCurrency = currency,
+                    onSearchUsers = { q -> viewModel.searchUsers(q) },
+                    onLoadFriendWishlist = { userId -> viewModel.loadFriendWishlist(userId) },
+                    onSendGift = { prod, qty, rId, rName, rPhone, occ, wrap, note, surprise, secret, payMethod, providerId, payerPhone, payRef, delivMethod, unlock, cardAddon, cardMsg ->
+                        viewModel.sendGift(
+                            product = prod,
+                            quantity = qty,
+                            recipientId = rId,
+                            recipientName = rName,
+                            recipientPhone = rPhone,
+                            occasionTag = occ,
+                            wrapTheme = wrap,
+                            personalNote = note,
+                            isSurpriseHidden = surprise,
+                            isSecretAdmirer = secret,
+                            paymentMethod = payMethod,
+                            paymentProviderId = providerId,
+                            payerPhone = payerPhone,
+                            paymentReference = payRef,
+                            deliveryMethod = delivMethod,
+                            unlockTimestamp = unlock,
+                            includeHandwrittenCard = cardAddon,
+                            customCardMessage = cardMsg
+                        )
+                    },
+                    onOpenChatWithRecipient = { target ->
+                        viewModel.openChatWithUser(
+                            com.example.data.local.entity.UserEntity(
+                                userId = target.userId,
+                                name = target.name,
+                                phone = target.phone,
+                                avatarUrl = target.avatarUrl
+                            )
+                        )
+                    },
+                    onOpenMyGifts = { viewModel.toggleMyGiftsScreen(true) },
+                    onDismiss = { viewModel.closeGiftComposer() }
+                )
+            }
+
+            activeGiftToUnwrap?.let { selectedGift ->
+                val liveGift = gifts.firstOrNull { it.giftId == selectedGift.giftId } ?: selectedGift
+                GiftUnwrapDialog(
+                    gift = liveGift,
+                    currentUserId = currentUser?.userId.orEmpty(),
+                    defaultRegion = region,
+                    defaultPhone = currentUser?.phone.orEmpty(),
+                    onAcceptGift = { gId, delivMethod, address, phone, variant ->
+                        viewModel.acceptAndUnwrapGift(gId, delivMethod, address, phone, variant)
+                    },
+                    onDeclineGift = { gId, reason ->
+                        viewModel.declineGift(gId, reason)
+                    },
+                    onSendThankYou = { gId, note ->
+                        viewModel.sendGiftThankYou(gId, note)
+                    },
+                    onOpenProduct = { pId ->
+                        products.firstOrNull { it.productId == pId }?.let { prod ->
+                            viewModel.openGiftUnwrap(null)
+                            viewModel.openProductDetail(prod)
+                        }
+                    },
+                    onDismiss = { viewModel.openGiftUnwrap(null) }
+                )
+            }
+
             if (showCallLogs) {
+                val callableContacts = remember(conversations) {
+                    conversations.filter {
+                        !it.isGroup && it.participantName.isNotBlank() && it.participantPhone.isNotBlank()
+                    }
+                }
                 CallLogsScreen(
                     callLogs = callLogs,
+                    contacts = callableContacts,
                     onStartCall = { name, phone, isVideo -> viewModel.startCall(name, phone, isVideo) },
+                    onDeleteCallLog = { log -> viewModel.deleteCallLog(log) },
                     onClearCallLogs = { viewModel.clearCallLogs() },
-                    onTriggerSimulatedIncomingCall = { viewModel.triggerSimulatedIncomingCall() },
                     onBack = { viewModel.toggleCallLogsPage(false) }
                 )
             }
 
-            if (showYagaAi) {
-                com.example.ui.screens.chat.YagaAiScreen(
-                    onBack = { viewModel.toggleYagaAiScreen(false) }
-                )
-            }
-
             val remoteVideoFrame by viewModel.remoteVideoFrame.collectAsStateWithLifecycle()
+            val localVideoTrack by viewModel.localVideoTrack.collectAsStateWithLifecycle()
+            val remoteVideoTrack by viewModel.remoteVideoTrack.collectAsStateWithLifecycle()
+            val isFrontCamera by viewModel.isFrontCamera.collectAsStateWithLifecycle()
+            val callIceState by viewModel.callIceState.collectAsStateWithLifecycle()
+            val isRemoteCameraOn by viewModel.isRemoteCameraOn.collectAsStateWithLifecycle()
+            val isRemoteMuted by viewModel.isRemoteMuted.collectAsStateWithLifecycle()
+            val activeCallMeta by viewModel.activeCallMeta.collectAsStateWithLifecycle()
+            val sfuParticipants by viewModel.sfuParticipants.collectAsStateWithLifecycle()
+            val sfuRoom by viewModel.sfuActiveRoom.collectAsStateWithLifecycle()
+            val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
+            val callQualitySnapshot by viewModel.callQualitySnapshot.collectAsStateWithLifecycle()
+            val callProvisionWarning by viewModel.callProvisionWarning.collectAsStateWithLifecycle()
 
             activeCall?.let { call ->
                 ActiveCallScreen(
                     call = call,
                     onAcceptCall = { viewModel.acceptIncomingCall() },
                     onEndCall = { viewModel.endActiveCall() },
-                    onVideoFrame = { viewModel.sendVideoFrame(it) },
-                    remoteVideoFrame = remoteVideoFrame
+                    remoteVideoFrame = remoteVideoFrame,
+                    localVideoTrack = localVideoTrack,
+                    remoteVideoTrack = remoteVideoTrack,
+                    eglBaseContext = viewModel.webrtcEglContext,
+                    isFrontCamera = isFrontCamera,
+                    iceConnectionState = callIceState,
+                    isRemoteCameraOn = isRemoteCameraOn,
+                    isRemoteMuted = isRemoteMuted,
+                    topologyMode = activeCallMeta?.topologyMode ?: com.example.util.rtc.CallTopologyMode.DIRECT_P2P,
+                    isGroupCall = activeCallMeta?.isGroup == true,
+                    sfuRoom = sfuRoom,
+                    sfuParticipants = sfuParticipants,
+                    isScreenSharing = isScreenSharing,
+                    callQualitySnapshot = callQualitySnapshot,
+                    provisionWarning = callProvisionWarning,
+                    incomingReactions = viewModel.incomingCallReaction,
+                    onPermissionsUpdated = { camGranted, micGranted ->
+                        viewModel.onCallPermissionsGranted(camGranted, micGranted)
+                    },
+                    onToggleMuteSignal = { viewModel.setCallMuted(it) },
+                    onToggleSpeakerSignal = { viewModel.setCallSpeakerphone(it) },
+                    onToggleCameraSignal = { viewModel.setCallCameraEnabled(it) },
+                    onFlipCameraSignal = { viewModel.flipCallCamera() },
+                    onSendReactionSignal = { viewModel.sendCallReaction(it) },
+                    onStartScreenShare = { intentData -> viewModel.startScreenShare(intentData) },
+                    onStopScreenShare = { viewModel.stopScreenShare() },
+                    onRemoteViewportChanged = { w, h, isPiP, visible ->
+                        viewModel.onRemoteVideoViewportChanged(w, h, isPiP, visible)
+                    },
+                    onForceIceRestart = { viewModel.forceIceRestart() }
                 )
             }
         }

@@ -24,6 +24,12 @@ interface LocalChatDao {
     @Query("UPDATE local_chats SET syncStatus = :status, isSynced = :isSynced, mediaUrl = :mediaUrl WHERE chatId = :chatId")
     suspend fun updateSyncStatusAndMediaUrl(chatId: String, status: String, isSynced: Boolean, mediaUrl: String)
 
+    @Query("UPDATE local_chats SET messageText = :text WHERE chatId = :chatId")
+    suspend fun updateChatText(chatId: String, text: String)
+
+    @Query("DELETE FROM local_chats WHERE chatId = :chatId")
+    suspend fun deleteChatById(chatId: String)
+
     @Query("DELETE FROM local_chats WHERE conversationId = :conversationId")
     suspend fun clearConversationCache(conversationId: String)
 }

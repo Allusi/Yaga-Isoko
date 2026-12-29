@@ -51,5 +51,9 @@ val AvatarPinkText = Color(0xFFBE185D)
 val OnlineGreen = Color(0xFF16A34A)
 val ReadBlue = Color(0xFF34B7F1)
 
-
-
+// Date Me accents
+val DateRosePrimary = Color(0xFFE11D48)
+val DateCoralAccent = Color(0xFFFB7185)
+val DateRoseContainer = Color(0xFFFFE4E6)
+val DateSuperBlue = Color(0xFF0EA5E9)
+val DatePassSlate = Color(0xFF64748B)

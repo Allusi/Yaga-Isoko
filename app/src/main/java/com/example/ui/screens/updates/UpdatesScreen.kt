@@ -15,18 +15,17 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -34,13 +33,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.entity.StoryEntity
 import com.example.data.local.entity.UserEntity
+import com.example.ui.screens.updates.dating.DateMeTab
+import com.example.ui.screens.updates.dating.DatingMatch
+import com.example.ui.theme.DateRoseContainer
+import com.example.ui.theme.DateRosePrimary
 import com.example.ui.theme.EmeraldContainer
-import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.LocalAppStrings
+import com.example.ui.viewmodel.DatingViewModel
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,14 +57,38 @@ fun UpdatesScreen(
     currentUser: UserEntity? = null,
     onReplyToStory: (StoryEntity, String) -> Unit = { _, _ -> },
     lovedStoryIdsOverride: Set<String>? = null,
-    onToggleLoveStoryOverride: ((String) -> Unit)? = null
+    onToggleLoveStoryOverride: ((String) -> Unit)? = null,
+    isSyncing: Boolean = false,
+    lastSyncedAtMs: Long = 0L,
+    statusMessage: String? = null,
+    onClearStatusMessage: () -> Unit = {},
+    onRefreshUpdates: () -> Unit = {},
+    onDeleteStory: (StoryEntity) -> Unit = {},
+    remoteChannels: List<MarketChannel> = emptyList(),
+    remotePosts: List<ChannelPost> = emptyList(),
+    remoteCommentsByPost: Map<String, List<ChannelComment>> = emptyMap(),
+    onCreateChannelRemote: (MarketChannel) -> Unit = {},
+    onPublishChannelPostRemote: (ChannelPost) -> Unit = {},
+    onSubmitChannelCommentRemote: (String, ChannelComment) -> Unit = { _, _ -> },
+    onSyncChannelFollowRemote: (String, Int) -> Unit = { _, _ -> },
+    onSyncPostEngagementRemote: (String, Int?, Int?) -> Unit = { _, _, _ -> },
+    onOpenDatingChat: (DatingMatch, String?) -> Unit = { _, _ -> },
+    datingViewModel: DatingViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val datingUiState by datingViewModel.uiState.collectAsState()
 
     val store = remember(context) { UpdatesLocalStore(context) }
+
+    LaunchedEffect(statusMessage) {
+        if (!statusMessage.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(statusMessage)
+            onClearStatusMessage()
+        }
+    }
 
     // Persisted reactive states
     var followedChannelIds by remember { mutableStateOf(store.getFollowedChannelIds()) }
@@ -78,22 +106,46 @@ fun UpdatesScreen(
     var customChannels by remember { mutableStateOf(store.getCustomChannels()) }
     var customPosts by remember { mutableStateOf(store.getCustomPosts()) }
 
-    val allChannels = remember(customChannels) { customChannels + DefaultChannelsCatalog.channels }
-    val allPosts = remember(customPosts) {
-        (customPosts + DefaultChannelsCatalog.posts).sortedByDescending { it.timestampMs }
+    val allChannels = remember(remoteChannels, customChannels, currentUser?.userId) {
+        val uid = currentUser?.userId.orEmpty()
+        (remoteChannels + customChannels + DefaultChannelsCatalog.channels)
+            .distinctBy { it.id }
+            .map { ch ->
+                if (ch.ownerId.isNotBlank() && uid.isNotBlank() && ch.ownerId == uid) {
+                    ch.copy(isOwnedByMe = true)
+                } else {
+                    ch
+                }
+            }
+    }
+    val allPosts = remember(remotePosts, customPosts) {
+        (remotePosts + customPosts + DefaultChannelsCatalog.posts)
+            .distinctBy { it.postId }
+            .sortedByDescending { it.timestampMs }
     }
 
-    var selectedTab by rememberSaveable { mutableStateOf(0) } // 0: Status Feed, 1: Public Channels
+    val mergedCommentsForPost: (ChannelPost) -> List<ChannelComment> = { post ->
+        val remoteComments = remoteCommentsByPost[post.postId].orEmpty()
+        val localComments = customCommentsByPost[post.postId].orEmpty()
+        (post.initialComments + remoteComments + localComments)
+            .distinctBy { it.commentId }
+            .sortedBy { it.timestampMs }
+    }
+
+    var selectedTab by rememberSaveable { mutableStateOf(0) } // 0: Status Feed, 1: Date Me
     var statusFilter by rememberSaveable { mutableStateOf("All") } // All, Friends, Mine
     var channelSearchQuery by rememberSaveable { mutableStateOf("") }
     var selectedChannelCategory by rememberSaveable { mutableStateOf("All") }
+    var channelSortMode by rememberSaveable { mutableStateOf("LATEST") } // LATEST or TRENDING
 
     // Modals / Sheets
     var selectedChannelDetail by remember { mutableStateOf<MarketChannel?>(null) }
     var activeCommentsPost by remember { mutableStateOf<ChannelPost?>(null) }
+    var lightboxPost by remember { mutableStateOf<ChannelPost?>(null) }
     var showCreateChannelDialog by remember { mutableStateOf(false) }
     var createPostTargetChannel by remember { mutableStateOf<MarketChannel?>(null) }
     var quickReplyStoryTarget by remember { mutableStateOf<StoryEntity?>(null) }
+    var deleteStoryTarget by remember { mutableStateOf<StoryEntity?>(null) }
 
     val myStory = stories.firstOrNull { it.isMyStory }
     val friendStories = stories.filter { !it.isMyStory }
@@ -107,13 +159,13 @@ fun UpdatesScreen(
     }
 
     val channelCategories = remember(allChannels) {
-        listOf("All", "Following") + allChannels.map { it.category }.distinct()
+        listOf("All", "Following", "Saved") + allChannels.map { it.category }.distinct()
     }
 
     val filteredChannels = remember(allChannels, selectedChannelCategory, channelSearchQuery, followedChannelIds) {
         allChannels.filter { chan ->
             val matchesCat = when (selectedChannelCategory) {
-                "All" -> true
+                "All", "Saved" -> true
                 "Following" -> followedChannelIds.contains(chan.id)
                 else -> chan.category.equals(selectedChannelCategory, ignoreCase = true)
             }
@@ -125,17 +177,38 @@ fun UpdatesScreen(
         }
     }
 
-    val filteredPosts = remember(allPosts, filteredChannels, channelSearchQuery, selectedChannelCategory, followedChannelIds) {
+    val filteredPosts = remember(
+        allPosts,
+        filteredChannels,
+        channelSearchQuery,
+        selectedChannelCategory,
+        followedChannelIds,
+        savedPostIds,
+        lovedPostIds,
+        extraSharesByPost,
+        channelSortMode
+    ) {
         val allowedChannelIds = filteredChannels.map { it.id }.toSet()
-        allPosts.filter { post ->
+        val matched = allPosts.filter { post ->
             val matchesChannel = allowedChannelIds.contains(post.channelId) ||
                 (channelSearchQuery.isNotBlank() && post.text.contains(channelSearchQuery, ignoreCase = true))
-            val matchesFollowIfNeeded = if (selectedChannelCategory == "Following") {
-                followedChannelIds.contains(post.channelId)
-            } else {
-                true
+            val matchesSpecial = when (selectedChannelCategory) {
+                "Following" -> followedChannelIds.contains(post.channelId)
+                "Saved" -> savedPostIds.contains(post.postId)
+                else -> true
             }
-            matchesChannel && matchesFollowIfNeeded
+            matchesChannel && matchesSpecial
+        }
+        if (channelSortMode == "TRENDING") {
+            matched.sortedByDescending { p ->
+                val likes = p.initialLikes + (if (lovedPostIds.contains(p.postId)) 1 else 0)
+                val shares = p.initialShares + (extraSharesByPost[p.postId] ?: 0)
+                likes + (mergedCommentsForPost(p).size * 3) + (shares * 2)
+            }
+        } else {
+            matched.sortedWith(
+                compareByDescending<ChannelPost> { it.isPinned }.thenByDescending { it.timestampMs }
+            )
         }
     }
 
@@ -157,6 +230,22 @@ fun UpdatesScreen(
         } catch (_: Exception) {
             coroutineScope.launch {
                 snackbarHostState.showSnackbar("Ready to share ${post.author}'s post")
+            }
+        }
+    }
+
+    val handleShareChannel: (MarketChannel) -> Unit = { chan ->
+        val shareText = "Follow ${chan.name} (${chan.handle}) on Yaga Isoko!\n\n${chan.description}"
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${chan.name} on Yaga Isoko")
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        try {
+            context.startActivity(Intent.createChooser(sendIntent, "Share Channel"))
+        } catch (_: Exception) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Ready to share ${chan.name}")
             }
         }
     }
@@ -184,21 +273,38 @@ fun UpdatesScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            if (selectedTab == 0) {
+                                onRefreshUpdates()
+                            } else {
+                                currentUser?.userId?.takeIf { it.isNotBlank() }?.let { datingViewModel.refresh(it) }
+                            }
+                        },
+                        enabled = if (selectedTab == 0) !isSyncing else !datingUiState.isLoading,
+                        modifier = Modifier.testTag("updates_sync_refresh_button")
+                    ) {
+                        val spinning = if (selectedTab == 0) isSyncing else datingUiState.isLoading
+                        if (spinning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = if (selectedTab == 0) EmeraldPrimary else DateRosePrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = if (selectedTab == 0) "Sync Updates with Supabase" else "Refresh Date Me",
+                                tint = if (selectedTab == 0) EmeraldPrimary else DateRosePrimary
+                            )
+                        }
+                    }
                     if (selectedTab == 0) {
                         IconButton(
                             onClick = onCreateStory,
                             modifier = Modifier.testTag("add_story_top_action")
                         ) {
                             Icon(Icons.Default.AddCircle, contentDescription = "New Status", tint = EmeraldPrimary)
-                        }
-                    } else {
-                        TextButton(
-                            onClick = { showCreateChannelDialog = true },
-                            modifier = Modifier.testTag("create_channel_top_action")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Channel", fontWeight = FontWeight.Bold, color = EmeraldPrimary, fontSize = 13.sp)
                         }
                     }
                 },
@@ -214,25 +320,6 @@ fun UpdatesScreen(
                     modifier = Modifier.testTag("create_status_fab")
                 ) {
                     Icon(Icons.Default.CameraAlt, contentDescription = "Add Status")
-                }
-            } else {
-                FloatingActionButton(
-                    onClick = {
-                        val owned = allChannels.firstOrNull { it.isOwnedByMe }
-                        if (owned != null) {
-                            createPostTargetChannel = owned
-                        } else {
-                            showCreateChannelDialog = true
-                        }
-                    },
-                    containerColor = EmeraldPrimary,
-                    contentColor = Color.White,
-                    modifier = Modifier.testTag("create_channel_fab")
-                ) {
-                    Icon(
-                        imageVector = if (allChannels.any { it.isOwnedByMe }) Icons.Default.Add else Icons.Default.Campaign,
-                        contentDescription = "New Channel or Post"
-                    )
                 }
             }
         },
@@ -251,7 +338,7 @@ fun UpdatesScreen(
                 indicator = { tabPositions ->
                     TabRowDefaults.SecondaryIndicator(
                         modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                        color = if (selectedTab == 0) EmeraldPrimary else GoldAccent
+                        color = if (selectedTab == 0) EmeraldPrimary else DateRosePrimary
                     )
                 }
             ) {
@@ -283,32 +370,84 @@ fun UpdatesScreen(
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("updates_status_tab")
                 )
+                val dateBadgeCount = datingUiState.matches.size + datingUiState.incomingLikes.size
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(strings.publicChannelsTab, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selectedTab == 1) GoldAccent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = "${allChannels.size}",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selectedTab == 1) Color(0xFFB45309) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
+                            Text(strings.dateMeTab, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            if (dateBadgeCount > 0) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selectedTab == 1) DateRoseContainer else MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = if (dateBadgeCount > 99) "99+" else "$dateBadgeCount",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selectedTab == 1) DateRosePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                         }
                     },
-                    icon = { Icon(Icons.Default.Campaign, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    selectedContentColor = GoldAccent,
+                    icon = { Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    selectedContentColor = DateRosePrimary,
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("updates_channels_tab")
+                    modifier = Modifier.testTag("updates_date_me_tab")
                 )
+            }
+
+            // Compact Supabase Cloud Sync Banner (shown on Status Feed tab)
+            if (selectedTab == 0) {
+            val syncLabel = when {
+                isSyncing -> "Syncing updates with Supabase..."
+                lastSyncedAtMs > 0L -> {
+                    val minsAgo = ((System.currentTimeMillis() - lastSyncedAtMs) / 60_000L).coerceAtLeast(0L)
+                    if (minsAgo < 1L) "Supabase Cloud Synced • Just now" else "Supabase Cloud Synced • ${minsAgo}m ago"
+                }
+                else -> "Tap to sync statuses with Supabase"
+            }
+            Surface(
+                color = if (isSyncing) EmeraldContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isSyncing) { onRefreshUpdates() }
+                    .testTag("updates_cloud_sync_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (isSyncing) Icons.Default.CloudSync else Icons.Default.CloudDone,
+                            contentDescription = null,
+                            tint = EmeraldPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = syncLabel,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!isSyncing) {
+                        Text(
+                            text = "Sync",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldPrimary
+                        )
+                    }
+                }
+            }
             }
 
             if (selectedTab == 0) {
@@ -469,196 +608,27 @@ fun UpdatesScreen(
                                         localLovedStoryIds = store.toggleLoveStory(story.storyId)
                                     }
                                 },
-                                onQuickReply = { quickReplyStoryTarget = story }
+                                onQuickReply = { quickReplyStoryTarget = story },
+                                onDeleteStory = if (story.isMyStory) {
+                                    { deleteStoryTarget = story }
+                                } else {
+                                    null
+                                }
                             )
                         }
                     }
                 }
             } else {
-                // =========================================================
-                // TAB 1: PUBLIC CHANNELS + FACEBOOK-LIKE POSTS FEED
-                // =========================================================
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Search Channels & Posts
-                    item {
-                        OutlinedTextField(
-                            value = channelSearchQuery,
-                            onValueChange = { channelSearchQuery = it },
-                            placeholder = { Text("Search channels, topics, or posts...", fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (channelSearchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { channelSearchQuery = "" }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Clear search")
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .testTag("channels_search_input")
-                        )
-                    }
-
-                    // Category Filter Chips
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(channelCategories) { cat ->
-                                FilterChip(
-                                    selected = selectedChannelCategory == cat,
-                                    onClick = { selectedChannelCategory = cat },
-                                    label = { Text(cat, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                                )
-                            }
+                DateMeTab(
+                    currentUser = currentUser,
+                    viewModel = datingViewModel,
+                    onOpenMatchChat = onOpenDatingChat,
+                    onNotify = { msg ->
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(msg)
                         }
                     }
-
-                    // Discover Channels Horizontal Carousel
-                    item {
-                        Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Public Channels",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.5.sp,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Text(
-                                    text = "${followedChannelIds.size} followed",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = EmeraldPrimary
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(filteredChannels, key = { it.id }) { channel ->
-                                    val isFollowed = followedChannelIds.contains(channel.id)
-                                    ChannelDirectoryCard(
-                                        channel = channel,
-                                        isFollowed = isFollowed,
-                                        onToggleFollow = {
-                                            followedChannelIds = store.toggleFollowChannel(channel.id)
-                                        },
-                                        onClick = { selectedChannelDetail = channel }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Facebook-Style Public Channel Posts Feed Header
-                    item {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Channel Posts Feed",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 16.sp,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Text(
-                                    text = "Love, comment & share broadcasts from channels",
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    if (filteredPosts.isEmpty()) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Campaign,
-                                        contentDescription = null,
-                                        tint = GoldAccent,
-                                        modifier = Modifier.size(42.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text("No matching channel posts", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    Text(
-                                        text = "Try switching category filters or follow more channels above.",
-                                        fontSize = 12.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        items(filteredPosts, key = { it.postId }) { post ->
-                            val channel = allChannels.firstOrNull { it.id == post.channelId }
-                            val isFollowed = followedChannelIds.contains(post.channelId)
-                            val postComments = post.initialComments + (customCommentsByPost[post.postId] ?: emptyList())
-
-                            ChannelPostCard(
-                                post = post,
-                                channel = channel,
-                                isLoved = lovedPostIds.contains(post.postId),
-                                isSaved = savedPostIds.contains(post.postId),
-                                isFollowed = isFollowed,
-                                showFollowInHeader = true,
-                                comments = postComments,
-                                extraShares = extraSharesByPost[post.postId] ?: 0,
-                                onToggleLove = {
-                                    lovedPostIds = store.toggleLovePost(post.postId)
-                                },
-                                onOpenComments = { activeCommentsPost = post },
-                                onShare = { handleSharePost(post) },
-                                onToggleSave = {
-                                    savedPostIds = store.toggleSavePost(post.postId)
-                                },
-                                onToggleFollow = {
-                                    followedChannelIds = store.toggleFollowChannel(post.channelId)
-                                },
-                                onOpenChannel = {
-                                    if (channel != null) selectedChannelDetail = channel
-                                },
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                        }
-                    }
-                }
+                )
             }
         }
     }
@@ -667,33 +637,60 @@ fun UpdatesScreen(
     selectedChannelDetail?.let { channel ->
         val channelPosts = allPosts.filter { it.channelId == channel.id }
         val isFollowed = followedChannelIds.contains(channel.id)
+        val combinedCommentsMap = remember(channelPosts, remoteCommentsByPost, customCommentsByPost) {
+            channelPosts.associate { post ->
+                post.postId to (remoteCommentsByPost[post.postId].orEmpty() + customCommentsByPost[post.postId].orEmpty())
+                    .distinctBy { it.commentId }
+                    .sortedBy { it.timestampMs }
+            }
+        }
         ChannelDetailsSheet(
             channel = channel,
             posts = channelPosts,
             isFollowed = isFollowed,
             lovedPostIds = lovedPostIds,
             savedPostIds = savedPostIds,
-            commentsByPost = customCommentsByPost,
+            commentsByPost = combinedCommentsMap,
             extraSharesByPost = extraSharesByPost,
             onToggleFollow = {
                 followedChannelIds = store.toggleFollowChannel(channel.id)
+                val nowFollowed = followedChannelIds.contains(channel.id)
+                onSyncChannelFollowRemote(channel.id, channel.initialFollowers + (if (nowFollowed) 1 else 0))
             },
             onToggleLovePost = { postId ->
                 lovedPostIds = store.toggleLovePost(postId)
+                val target = channelPosts.firstOrNull { it.postId == postId }
+                if (target != null) {
+                    val nowLoved = lovedPostIds.contains(postId)
+                    onSyncPostEngagementRemote(postId, target.initialLikes + (if (nowLoved) 1 else 0), null)
+                }
             },
             onOpenComments = { post -> activeCommentsPost = post },
-            onSharePost = handleSharePost,
+            onSharePost = { post ->
+                handleSharePost(post)
+                val nextShares = post.initialShares + (extraSharesByPost[post.postId] ?: 0)
+                onSyncPostEngagementRemote(post.postId, null, nextShares)
+            },
             onToggleSavePost = { postId ->
                 savedPostIds = store.toggleSavePost(postId)
             },
             onCreatePostClick = { createPostTargetChannel = channel },
+            onShareChannel = { handleShareChannel(channel) },
+            onOpenImage = { post -> lightboxPost = post },
             onDismiss = { selectedChannelDetail = null }
+        )
+    }
+
+    lightboxPost?.let { post ->
+        ChannelMediaLightboxDialog(
+            post = post,
+            onDismiss = { lightboxPost = null }
         )
     }
 
     // Facebook-Style Comments Bottom Sheet
     activeCommentsPost?.let { post ->
-        val comments = post.initialComments + (customCommentsByPost[post.postId] ?: emptyList())
+        val comments = mergedCommentsForPost(post)
         ChannelCommentsSheet(
             post = post,
             comments = comments,
@@ -702,6 +699,8 @@ fun UpdatesScreen(
             currentUser = currentUser,
             onToggleLovePost = {
                 lovedPostIds = store.toggleLovePost(post.postId)
+                val nowLoved = lovedPostIds.contains(post.postId)
+                onSyncPostEngagementRemote(post.postId, post.initialLikes + (if (nowLoved) 1 else 0), null)
             },
             onToggleLoveComment = { commentId ->
                 lovedCommentIds = store.toggleLoveComment(commentId)
@@ -717,6 +716,7 @@ fun UpdatesScreen(
                     timestampMs = System.currentTimeMillis()
                 )
                 customCommentsByPost = store.addComment(post.postId, newComment)
+                onSubmitChannelCommentRemote(post.postId, newComment)
             },
             onDismiss = { activeCommentsPost = null }
         )
@@ -739,10 +739,12 @@ fun UpdatesScreen(
                     avatarInitial = initial,
                     avatarColorHex = colorHex,
                     isVerified = true,
-                    isOwnedByMe = true
+                    isOwnedByMe = true,
+                    ownerId = currentUser?.userId.orEmpty()
                 )
                 customChannels = store.addCustomChannel(newChannel)
                 followedChannelIds = store.getFollowedChannelIds()
+                onCreateChannelRemote(newChannel)
                 showCreateChannelDialog = false
                 selectedChannelDetail = newChannel
             },
@@ -768,9 +770,34 @@ fun UpdatesScreen(
                     imageUrl = imageUrl
                 )
                 customPosts = store.addCustomPost(newPost)
+                onPublishChannelPostRemote(newPost)
                 createPostTargetChannel = null
             },
             onDismiss = { createPostTargetChannel = null }
+        )
+    }
+
+    // Confirm Delete Status Dialog
+    deleteStoryTarget?.let { storyToDelete ->
+        AlertDialog(
+            onDismissRequest = { deleteStoryTarget = null },
+            title = { Text("Delete Status?", fontWeight = FontWeight.Bold) },
+            text = { Text("This 24h status will be deleted from Supabase and removed from your friends' feeds.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteStory(storyToDelete)
+                        deleteStoryTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_feed_story_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteStoryTarget = null }) { Text("Cancel") }
+            }
         )
     }
 
@@ -821,105 +848,5 @@ fun UpdatesScreen(
                 TextButton(onClick = { quickReplyStoryTarget = null }) { Text("Cancel") }
             }
         )
-    }
-}
-
-@Composable
-private fun ChannelDirectoryCard(
-    channel: MarketChannel,
-    isFollowed: Boolean,
-    onToggleFollow: () -> Unit,
-    onClick: () -> Unit
-) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier
-            .width(172.dp)
-            .testTag("channel_directory_card_${channel.id}")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(channel.avatarBg, channel.avatarBg.copy(alpha = 0.78f))
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = channel.avatarInitial,
-                    color = Color.White,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = channel.name,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (channel.isVerified) {
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Icon(
-                        imageVector = Icons.Default.Verified,
-                        contentDescription = "Verified Channel",
-                        tint = GoldAccent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Text(
-                text = "${formatCompactCount(channel.initialFollowers + (if (isFollowed) 1 else 0))} followers",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Button(
-                onClick = onToggleFollow,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFollowed) MaterialTheme.colorScheme.secondaryContainer else EmeraldPrimary,
-                    contentColor = if (isFollowed) MaterialTheme.colorScheme.onSecondaryContainer else Color.White
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 40.dp)
-                    .testTag("follow_channel_button_${channel.id}")
-            ) {
-                Text(
-                    text = if (isFollowed) "Following" else "Follow",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
     }
 }

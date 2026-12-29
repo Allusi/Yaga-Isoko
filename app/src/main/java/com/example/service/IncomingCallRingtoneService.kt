@@ -19,7 +19,6 @@ import kotlin.math.sin
 
 class IncomingCallRingtoneService : Service() {
 
-    private var mediaPlayer: MediaPlayer? = null
     private val binder = LocalBinder()
 
     inner class LocalBinder : Binder() {
@@ -32,97 +31,18 @@ class IncomingCallRingtoneService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START_INCOMING_RINGTONE -> startIncomingRingtone(this)
-            ACTION_START_OUTGOING_RINGTONE -> startOutgoingRingtone(this)
-            ACTION_STOP_RINGTONE -> stopRingtone()
+            ACTION_START_INCOMING_RINGTONE -> Companion.playIncomingInternal(applicationContext)
+            ACTION_START_OUTGOING_RINGTONE -> Companion.playOutgoingInternal(applicationContext)
+            ACTION_STOP_RINGTONE -> {
+                Companion.stopInternal()
+                stopSelf()
+            }
         }
         return START_NOT_STICKY
     }
 
-    fun startIncomingRingtone(context: Context) {
-        stopRingtone()
-        try {
-            val player = MediaPlayer()
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-
-            var uriLoaded = false
-            val defaultRingtoneUri: Uri? = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-            if (defaultRingtoneUri != null) {
-                try {
-                    player.setDataSource(context, defaultRingtoneUri)
-                    player.prepare()
-                    uriLoaded = true
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to load default system ringtone URI into MediaPlayer: ${e.message}")
-                }
-            }
-
-            if (!uriLoaded) {
-                // Fallback to custom generated ringtone WAV file using MediaPlayer
-                val customWavFile = generateCustomIncomingRingtoneWav(context)
-                player.setDataSource(customWavFile.absolutePath)
-                player.prepare()
-            }
-
-            player.isLooping = true
-            player.setVolume(1.0f, 1.0f)
-            player.start()
-            mediaPlayer = player
-            Log.d(TAG, "Incoming call ringtone started playing via MediaPlayer")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error starting incoming call ringtone: ${e.message}", e)
-        }
-    }
-
-    fun startOutgoingRingtone(context: Context) {
-        stopRingtone()
-        try {
-            val player = MediaPlayer()
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-
-            val customWavFile = generateCustomOutgoingRingtoneWav(context)
-            player.setDataSource(customWavFile.absolutePath)
-            player.prepare()
-            player.isLooping = true
-            player.setVolume(0.8f, 0.8f)
-            player.start()
-            mediaPlayer = player
-            Log.d(TAG, "Outgoing call ringtone started playing via MediaPlayer")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error starting outgoing call ringtone: ${e.message}", e)
-        }
-    }
-
-    fun stopRingtone() {
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) {
-                    it.stop()
-                }
-                it.reset()
-                it.release()
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error stopping ringtone: ${e.message}")
-        } finally {
-            mediaPlayer = null
-        }
-    }
-
     override fun onDestroy() {
-        stopRingtone()
+        Companion.stopInternal()
         super.onDestroy()
     }
 
@@ -132,49 +52,120 @@ class IncomingCallRingtoneService : Service() {
         const val ACTION_START_OUTGOING_RINGTONE = "com.example.service.START_OUTGOING_RINGTONE"
         const val ACTION_STOP_RINGTONE = "com.example.service.STOP_RINGTONE"
 
-        private var instance: IncomingCallRingtoneService? = null
+        private val playerLock = Any()
+        @Volatile
+        private var sharedPlayer: MediaPlayer? = null
 
         fun startIncomingRingtone(context: Context) {
-            val intent = Intent(context, IncomingCallRingtoneService::class.java).apply {
-                action = ACTION_START_INCOMING_RINGTONE
-            }
-            try {
-                context.startService(intent)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to start service via intent: ${e.message}")
-            }
-            // Direct call fallback
-            if (instance == null) {
-                instance = IncomingCallRingtoneService()
-            }
-            instance?.startIncomingRingtone(context)
+            playIncomingInternal(context.applicationContext)
         }
 
         fun startOutgoingRingtone(context: Context) {
-            val intent = Intent(context, IncomingCallRingtoneService::class.java).apply {
-                action = ACTION_START_OUTGOING_RINGTONE
-            }
-            try {
-                context.startService(intent)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to start service via intent: ${e.message}")
-            }
-            if (instance == null) {
-                instance = IncomingCallRingtoneService()
-            }
-            instance?.startOutgoingRingtone(context)
+            playOutgoingInternal(context.applicationContext)
         }
 
         fun stopRingtone(context: Context) {
-            val intent = Intent(context, IncomingCallRingtoneService::class.java).apply {
-                action = ACTION_STOP_RINGTONE
+            stopInternal()
+            try {
+                context.applicationContext.stopService(
+                    Intent(context.applicationContext, IncomingCallRingtoneService::class.java)
+                )
+            } catch (_: Exception) {
+            }
+        }
+
+        private fun playIncomingInternal(context: Context) {
+            synchronized(playerLock) {
+                stopInternalLocked()
+                try {
+                    val player = MediaPlayer()
+                    player.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+
+                    var uriLoaded = false
+                    val defaultRingtoneUri: Uri? = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+                    if (defaultRingtoneUri != null) {
+                        try {
+                            player.setDataSource(context, defaultRingtoneUri)
+                            player.prepare()
+                            uriLoaded = true
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to load default system ringtone URI into MediaPlayer: ${e.message}")
+                        }
+                    }
+
+                    if (!uriLoaded) {
+                        val customWavFile = generateCustomIncomingRingtoneWav(context)
+                        player.setDataSource(customWavFile.absolutePath)
+                        player.prepare()
+                    }
+
+                    player.isLooping = true
+                    player.setVolume(1.0f, 1.0f)
+                    player.start()
+                    sharedPlayer = player
+                    Log.d(TAG, "Incoming call ringtone started")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error starting incoming call ringtone: ${e.message}", e)
+                }
+            }
+        }
+
+        private fun playOutgoingInternal(context: Context) {
+            synchronized(playerLock) {
+                stopInternalLocked()
+                try {
+                    val player = MediaPlayer()
+                    player.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+
+                    val customWavFile = generateCustomOutgoingRingtoneWav(context)
+                    player.setDataSource(customWavFile.absolutePath)
+                    player.prepare()
+                    player.isLooping = true
+                    player.setVolume(0.75f, 0.75f)
+                    player.start()
+                    sharedPlayer = player
+                    Log.d(TAG, "Outgoing call ringtone started")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error starting outgoing call ringtone: ${e.message}", e)
+                }
+            }
+        }
+
+        private fun stopInternal() {
+            synchronized(playerLock) {
+                stopInternalLocked()
+            }
+        }
+
+        private fun stopInternalLocked() {
+            val player = sharedPlayer ?: return
+            sharedPlayer = null
+            try {
+                if (player.isPlaying) {
+                    player.stop()
+                }
+            } catch (_: Exception) {
             }
             try {
-                context.startService(intent)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to stop service via intent: ${e.message}")
+                player.reset()
+            } catch (_: Exception) {
             }
-            instance?.stopRingtone()
+            try {
+                player.release()
+            } catch (_: Exception) {
+            }
         }
 
         private fun generateCustomIncomingRingtoneWav(context: Context): File {

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Image
@@ -66,7 +67,8 @@ fun StoryViewerDialog(
     onSelectStory: (StoryEntity) -> Unit = {},
     onToggleLoveStory: (String) -> Unit = {},
     onReply: (StoryEntity, String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onDeleteStory: ((StoryEntity) -> Unit)? = null
 ) {
     val storyList = remember(allStories, story) {
         if (allStories.any { it.storyId == story.storyId }) allStories else listOf(story)
@@ -79,10 +81,11 @@ fun StoryViewerDialog(
     var replyText by remember(currentStory.storyId) { mutableStateOf("") }
     var isHolding by remember { mutableStateOf(false) }
     var isTypingFocused by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var reactionBurstEmoji by remember { mutableStateOf<String?>(null) }
 
     val progress = remember(currentStory.storyId) { Animatable(0f) }
-    val isPaused = isHolding || isTypingFocused || replyText.isNotEmpty()
+    val isPaused = isHolding || isTypingFocused || replyText.isNotEmpty() || showDeleteConfirm
     val isCurrentLoved = lovedStoryIds.contains(currentStory.storyId)
 
     val loveScale by animateFloatAsState(
@@ -293,8 +296,25 @@ fun StoryViewerDialog(
                             }
                         }
 
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (currentStory.isMyStory && onDeleteStory != null) {
+                                IconButton(
+                                    onClick = { showDeleteConfirm = true },
+                                    modifier = Modifier.testTag("story_viewer_delete_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete status",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.testTag("story_viewer_close_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                            }
                         }
                     }
                 }
@@ -461,12 +481,36 @@ fun StoryViewerDialog(
             }
         }
     }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Status?", fontWeight = FontWeight.Bold) },
+            text = { Text("This 24h status will be removed from Supabase and hidden from your friends.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteStory?.invoke(currentStory)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_story_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
 fun CreateStoryDialog(
     onPostStory: (caption: String, mediaUri: String?, backdropTheme: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isPublishing: Boolean = false
 ) {
     var caption by remember { mutableStateOf("") }
     var selectedTheme by remember { mutableStateOf(StoryBackdropTheme.EMERALD) }
@@ -479,11 +523,11 @@ fun CreateStoryDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isPublishing) onDismiss() },
         confirmButton = {
             Button(
                 onClick = {
-                    if (caption.isNotBlank() || selectedImageUri != null) {
+                    if ((caption.isNotBlank() || selectedImageUri != null) && !isPublishing) {
                         onPostStory(
                             caption.trim().ifEmpty { "Shared a photo status" },
                             selectedImageUri?.toString(),
@@ -491,15 +535,28 @@ fun CreateStoryDialog(
                         )
                     }
                 },
-                enabled = caption.isNotBlank() || selectedImageUri != null,
+                enabled = !isPublishing && (caption.isNotBlank() || selectedImageUri != null),
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                 modifier = Modifier.testTag("publish_story_confirm_button")
             ) {
-                Text("Post Status")
+                if (isPublishing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Syncing...")
+                } else {
+                    Text("Post Status")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isPublishing
+            ) {
                 Text("Cancel")
             }
         },

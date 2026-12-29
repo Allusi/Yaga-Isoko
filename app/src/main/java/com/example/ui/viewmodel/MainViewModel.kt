@@ -1,14 +1,22 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
-import android.media.AudioManager
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.SupabaseAuthResult
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.*
 import com.example.data.repository.YagaRepository
+import com.example.ui.screens.updates.ChannelComment
+import com.example.ui.screens.updates.ChannelPost
+import com.example.ui.screens.updates.MarketChannel
+import com.example.ui.screens.updates.dating.DatingMatch
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -55,6 +63,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val orders = repository.orders.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    val gifts = repository.gifts.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
     val activeStories = repository.activeStories.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
@@ -64,6 +75,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val negotiations = repository.allNegotiations.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    val mediaTransfers: StateFlow<Map<String, com.example.util.MediaTransferState>> = repository.mediaTransfers
+    val remoteChannels: StateFlow<List<MarketChannel>> = repository.remoteChannels
+    val remoteChannelPosts: StateFlow<List<ChannelPost>> = repository.remoteChannelPosts
+    val remoteChannelComments: StateFlow<Map<String, List<ChannelComment>>> = repository.remoteChannelComments
+    val lastUpdatesSyncTimeMs: StateFlow<Long> = repository.lastUpdatesSyncTimeMs
+
+    private val _isUpdatesSyncing = MutableStateFlow(false)
+    val isUpdatesSyncing: StateFlow<Boolean> = _isUpdatesSyncing.asStateFlow()
+
+    private val _isPublishingStory = MutableStateFlow(false)
+    val isPublishingStory: StateFlow<Boolean> = _isPublishingStory.asStateFlow()
+
+    private val _updatesStatusMessage = MutableStateFlow<String?>(null)
+    val updatesStatusMessage: StateFlow<String?> = _updatesStatusMessage.asStateFlow()
 
     private var isAppInForeground: Boolean = true
 
@@ -92,6 +117,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.syncPresenceOfConversations(forceRetry = true)
                 repository.syncPendingMessages()
                 repository.syncAllMessages()
+                if (currUser.isOnboarded) {
+                    repository.syncStoriesFromSupabase(forceRetry = true)
+                    repository.syncPublicChannelsAndPosts(forceRetry = true)
+                    repository.syncGiftsAndUpdateOrders()
+                }
             }
         }
     }
@@ -102,26 +132,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showCreateGroupDialog = MutableStateFlow(false)
     val showCreateGroupDialog: StateFlow<Boolean> = _showCreateGroupDialog.asStateFlow()
 
-    fun toggleCreateGroupDialog(show: Boolean) {
+    private val _createGroupPreselectedPhones = MutableStateFlow<List<String>>(emptyList())
+    val createGroupPreselectedPhones: StateFlow<List<String>> = _createGroupPreselectedPhones.asStateFlow()
+
+    fun toggleCreateGroupDialog(show: Boolean, preselectedPhones: List<String> = emptyList()) {
+        _createGroupPreselectedPhones.value = if (show) preselectedPhones else emptyList()
         _showCreateGroupDialog.value = show
     }
 
     private val _showYagaAiScreen = MutableStateFlow(false)
     val showYagaAiScreen: StateFlow<Boolean> = _showYagaAiScreen.asStateFlow()
 
-    fun toggleYagaAiScreen(show: Boolean) {
+    private val _yagaAiLaunchScope = MutableStateFlow(YagaAiSearchScope.ALL)
+    val yagaAiLaunchScope: StateFlow<YagaAiSearchScope> = _yagaAiLaunchScope.asStateFlow()
+
+    private val _yagaAiLaunchQuery = MutableStateFlow<String?>(null)
+    val yagaAiLaunchQuery: StateFlow<String?> = _yagaAiLaunchQuery.asStateFlow()
+
+    fun toggleYagaAiScreen(
+        show: Boolean,
+        initialScope: YagaAiSearchScope = YagaAiSearchScope.ALL,
+        initialQuery: String? = null
+    ) {
+        if (show) {
+            _yagaAiLaunchScope.value = initialScope
+            _yagaAiLaunchQuery.value = initialQuery
+        } else {
+            _yagaAiLaunchQuery.value = null
+        }
         _showYagaAiScreen.value = show
     }
+
+    fun consumeYagaAiLaunchQuery() {
+        _yagaAiLaunchQuery.value = null
+    }
+
+    private val _showMyGiftsScreen = MutableStateFlow(false)
+    val showMyGiftsScreen: StateFlow<Boolean> = _showMyGiftsScreen.asStateFlow()
+
+    private val _showGiftComposerDialog = MutableStateFlow(false)
+    val showGiftComposerDialog: StateFlow<Boolean> = _showGiftComposerDialog.asStateFlow()
+
+    private val _giftComposerProduct = MutableStateFlow<ProductEntity?>(null)
+    val giftComposerProduct: StateFlow<ProductEntity?> = _giftComposerProduct.asStateFlow()
+
+    private val _giftComposerRecipient = MutableStateFlow<GiftRecipientTarget?>(null)
+    val giftComposerRecipient: StateFlow<GiftRecipientTarget?> = _giftComposerRecipient.asStateFlow()
+
+    private val _activeGiftToUnwrap = MutableStateFlow<GiftEntity?>(null)
+    val activeGiftToUnwrap: StateFlow<GiftEntity?> = _activeGiftToUnwrap.asStateFlow()
 
     fun createGroupConversation(
         title: String,
         description: String,
         selectedFriends: List<FriendRequestEntity>,
-        extraPhones: List<String>
+        extraPhones: List<String>,
+        selectedMemberPhones: List<String> = emptyList(),
+        avatarUri: String = ""
     ) {
         viewModelScope.launch {
-            val groupConv = repository.createGroupConversation(title, description, selectedFriends, extraPhones)
+            val groupConv = repository.createGroupConversation(
+                title = title,
+                description = description,
+                selectedFriends = selectedFriends,
+                extraPhones = extraPhones,
+                selectedMemberPhones = selectedMemberPhones,
+                avatarUri = avatarUri
+            )
             _showCreateGroupDialog.value = false
+            _createGroupPreselectedPhones.value = emptyList()
+            _showYagaFriendsPage.value = false
+            _currentTab.value = 0
             openConversation(groupConv.conversationId)
         }
     }
@@ -150,10 +231,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeCall = MutableStateFlow<CallLogEntity?>(null)
     val activeCall: StateFlow<CallLogEntity?> = _activeCall.asStateFlow()
 
+    data class ActiveCallMeta(
+        val callId: String,
+        val roomName: String,
+        val isGroup: Boolean = false,
+        val conversationId: String = "",
+        val memberPhones: List<String> = emptyList(),
+        val topologyMode: com.example.util.rtc.CallTopologyMode = com.example.util.rtc.CallTopologyMode.DIRECT_P2P
+    )
+
+    private val _activeCallMeta = MutableStateFlow<ActiveCallMeta?>(null)
+    val activeCallMeta: StateFlow<ActiveCallMeta?> = _activeCallMeta.asStateFlow()
+
     val remoteVideoFrame = MutableStateFlow<String?>(null)
+    val isRemoteCameraOn = MutableStateFlow(true)
+    val isRemoteMuted = MutableStateFlow(false)
+    val incomingCallReaction = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+
+    private val telemetryCollector = com.example.util.rtc.WebRtcTelemetryCollector(application)
+    val callQualitySnapshot: StateFlow<com.example.util.rtc.CallQualitySnapshot> = telemetryCollector.snapshot
 
     private val mediaManager = com.example.util.RealtimeCallMediaManager(application)
+    private val webRtcManager = com.example.util.WebRtcCallManager(application, telemetryCollector)
+    private val liveKitSfuEngine = com.example.util.rtc.LiveKitSfuEngine(application, telemetryCollector)
+
+    val localVideoTrack: StateFlow<org.webrtc.VideoTrack?> = webRtcManager.localVideoTrack
+    val remoteVideoTrack: StateFlow<org.webrtc.VideoTrack?> = webRtcManager.remoteVideoTrack
+    val isFrontCamera: StateFlow<Boolean> = webRtcManager.isFrontCamera
+    val callIceState: StateFlow<org.webrtc.PeerConnection.IceConnectionState> = webRtcManager.iceConnectionState
+    val webrtcEglContext: org.webrtc.EglBase.Context
+        get() = webRtcManager.eglBaseContext
+
+    val sfuParticipants: StateFlow<List<com.example.util.rtc.SfuParticipantTile>> = liveKitSfuEngine.participants
+    val sfuActiveRoom: StateFlow<io.livekit.android.room.Room?> = liveKitSfuEngine.activeRoom
+    val isScreenSharing: StateFlow<Boolean> = liveKitSfuEngine.isScreenSharing
+    val rtcProvisionStatusMessage: StateFlow<String?> = liveKitSfuEngine.statusError
+
+    private val _callProvisionWarning = MutableStateFlow<String?>(null)
+    val callProvisionWarning: StateFlow<String?> = _callProvisionWarning.asStateFlow()
+
+    private var activeProvisionedSession: com.example.util.rtc.ProvisionedRtcSession? = null
     private var callTimerJob: kotlinx.coroutines.Job? = null
+    private var callNetworkMonitorJob: kotlinx.coroutines.Job? = null
+    private var turnRefreshJob: kotlinx.coroutines.Job? = null
+    private var callAudioFocusRequest: AudioFocusRequest? = null
+    @Volatile
+    private var lastLocalCameraEnabled: Boolean = true
+    @Volatile
+    private var lastLocalMuted: Boolean = false
+    @Volatile
+    private var desiredSpeakerOn: Boolean = true
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -165,12 +292,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         repository.startGlobalRealtimeSync()
+
+        webRtcManager.onLocalOfferCreated = { callId, sdp ->
+            if (_activeCall.value?.callId == callId) {
+                repository.sendCallSignal(
+                    callId = callId,
+                    eventType = "webrtc_offer",
+                    extraData = org.json.JSONObject().apply {
+                        put("sdp", sdp)
+                    }
+                )
+            }
+        }
+        webRtcManager.onLocalAnswerCreated = { callId, sdp ->
+            if (_activeCall.value?.callId == callId) {
+                repository.sendCallSignal(
+                    callId = callId,
+                    eventType = "webrtc_answer",
+                    extraData = org.json.JSONObject().apply {
+                        put("sdp", sdp)
+                    }
+                )
+            }
+        }
+        webRtcManager.onIceCandidateGenerated = { callId, candidate ->
+            if (_activeCall.value?.callId == callId) {
+                repository.sendCallSignal(
+                    callId = callId,
+                    eventType = "webrtc_ice",
+                    extraData = org.json.JSONObject().apply {
+                        put("sdpMid", candidate.sdpMid ?: "")
+                        put("sdpMLineIndex", candidate.sdpMLineIndex)
+                        put("candidate", candidate.sdp)
+                    }
+                )
+            }
+        }
+        webRtcManager.onIceRestartRequested = { callId ->
+            viewModelScope.launch {
+                val meta = _activeCallMeta.value ?: return@launch
+                if (meta.callId == callId && activeProvisionedSession?.isExpiringSoon() == true) {
+                    val refreshed = repository.provisionRtcSession(
+                        callId = callId,
+                        roomName = meta.roomName,
+                        topologyMode = meta.topologyMode,
+                        participantPhones = meta.memberPhones,
+                        forceRefresh = true
+                    )
+                    activeProvisionedSession = refreshed
+                    webRtcManager.updateProvisionedIceServers(refreshed.iceServers, refreshed.turnProvider)
+                }
+            }
+        }
+
         viewModelScope.launch {
             repository.incomingCallSignals.collect { signal ->
-                android.util.Log.d("MainViewModel", "Received Call Signal: $signal")
                 when (signal) {
                     is com.example.data.repository.CallSignal.Invite -> {
                         if (_activeCall.value == null) {
+                            if (!com.example.util.NetworkAndCacheHelper.isNetworkConnected(getApplication())) {
+                                return@collect
+                            }
+                            val isVideoCall = signal.type == "VIDEO"
+                            isRemoteCameraOn.value = isVideoCall
+                            isRemoteMuted.value = false
+                            lastLocalCameraEnabled = isVideoCall
+                            lastLocalMuted = false
+                            desiredSpeakerOn = true
+                            _callProvisionWarning.value = null
+
+                            val topology = if (signal.isGroup) {
+                                com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU
+                            } else {
+                                com.example.util.rtc.CallTopologyMode.DIRECT_P2P
+                            }
+                            val roomName = signal.roomName.ifBlank { "yaga_call_${signal.callId}" }
+                            _activeCallMeta.value = ActiveCallMeta(
+                                callId = signal.callId,
+                                roomName = roomName,
+                                isGroup = signal.isGroup,
+                                conversationId = signal.conversationId,
+                                memberPhones = signal.memberPhones,
+                                topologyMode = topology
+                            )
                             val incomingCall = CallLogEntity(
                                 callId = signal.callId,
                                 participantId = signal.senderId,
@@ -182,6 +386,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 direction = "INCOMING"
                             )
                             _activeCall.value = incomingCall
+                            if (topology == com.example.util.rtc.CallTopologyMode.DIRECT_P2P) {
+                                webRtcManager.startLocalPreview(signal.callId, isVideo = isVideoCall)
+                            }
+                            preprovisionSessionAsync(
+                                callId = signal.callId,
+                                roomName = roomName,
+                                topology = topology,
+                                memberPhones = signal.memberPhones
+                            )
+                            startCallNetworkMonitor(signal.callId)
                         } else {
                             repository.sendCallSignal(signal.callId, "call_reject")
                         }
@@ -189,88 +403,311 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     is com.example.data.repository.CallSignal.Accept -> {
                         val current = _activeCall.value
                         if (current != null && current.callId == signal.callId) {
-                            connectRealtimeCall(current)
+                            com.example.service.IncomingCallRingtoneService.stopRingtone(getApplication())
+                            setCallAudioMode(true, desiredSpeakerOn)
+                            connectRealtimeCall(current, isInitiator = true)
                         }
                     }
                     is com.example.data.repository.CallSignal.Reject -> {
                         val current = _activeCall.value
-                        if (current != null && current.callId == signal.callId) {
-                            setCallAudioMode(false)
-                            _activeCall.value = null
-                            callTimerJob?.cancel()
-                            mediaManager.stopRecording()
-                            remoteVideoFrame.value = null
+                        val meta = _activeCallMeta.value
+                        if (current != null && current.callId == signal.callId && meta?.isGroup != true) {
+                            cleanupTerminatedCallState()
                         }
                     }
                     is com.example.data.repository.CallSignal.End -> {
                         val current = _activeCall.value
+                        val meta = _activeCallMeta.value
+                        if (current != null && current.callId == signal.callId && meta?.isGroup != true) {
+                            cleanupTerminatedCallState()
+                        }
+                    }
+                    is com.example.data.repository.CallSignal.UpgradeToSfu -> {
+                        val current = _activeCall.value
                         if (current != null && current.callId == signal.callId) {
-                            setCallAudioMode(false)
-                            _activeCall.value = null
-                            callTimerJob?.cancel()
-                            mediaManager.stopRecording()
-                            remoteVideoFrame.value = null
+                            escalateActiveCallToSfu(roomNameOverride = signal.roomName, pendingScreenShareData = null)
                         }
                     }
-                    is com.example.data.repository.CallSignal.VideoFrame -> {
+                    is com.example.data.repository.CallSignal.WebRtcOffer -> {
+                        val current = _activeCall.value
+                        val meta = _activeCallMeta.value
+                        if (current != null && current.callId == signal.callId &&
+                            meta?.topologyMode != com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU
+                        ) {
+                            webRtcManager.onRemoteOfferReceived(
+                                callId = signal.callId,
+                                sdp = signal.sdp,
+                                isVideo = current.type == "VIDEO"
+                            )
+                        }
+                    }
+                    is com.example.data.repository.CallSignal.WebRtcAnswer -> {
+                        if (_activeCall.value?.callId == signal.callId &&
+                            _activeCallMeta.value?.topologyMode != com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU
+                        ) {
+                            webRtcManager.onRemoteAnswerReceived(signal.callId, signal.sdp)
+                        }
+                    }
+                    is com.example.data.repository.CallSignal.WebRtcIce -> {
+                        if (_activeCall.value?.callId == signal.callId &&
+                            _activeCallMeta.value?.topologyMode != com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU
+                        ) {
+                            webRtcManager.onRemoteIceCandidateReceived(
+                                callId = signal.callId,
+                                sdpMid = signal.sdpMid,
+                                sdpMLineIndex = signal.sdpMLineIndex,
+                                candidateStr = signal.candidate
+                            )
+                        }
+                    }
+                    is com.example.data.repository.CallSignal.MediaState -> {
                         if (_activeCall.value?.callId == signal.callId) {
-                            remoteVideoFrame.value = signal.base64Frame
+                            isRemoteCameraOn.value = signal.isCameraOn
+                            isRemoteMuted.value = signal.isMuted
                         }
                     }
-                    is com.example.data.repository.CallSignal.AudioFrame -> {
+                    is com.example.data.repository.CallSignal.Reaction -> {
                         if (_activeCall.value?.callId == signal.callId) {
-                            mediaManager.playAudioFrame(signal.base64Audio)
+                            incomingCallReaction.tryEmit(signal.emoji)
                         }
                     }
+                    is com.example.data.repository.CallSignal.VideoFrame,
+                    is com.example.data.repository.CallSignal.AudioFrame -> Unit
                 }
-            }
-        }
-
-        mediaManager.onAudioFrameRecorded = { base64Audio ->
-            val active = _activeCall.value
-            if (active != null && active.durationSeconds >= 0) {
-                repository.sendCallSignal(
-                    callId = active.callId,
-                    eventType = "audio_frame",
-                    extraData = org.json.JSONObject().apply {
-                        put("audio", base64Audio)
-                    }
-                )
             }
         }
     }
 
-    private val isProcessingVideoFrame = java.util.concurrent.atomic.AtomicBoolean(false)
-    @Volatile
-    private var lastVideoFrameSentAtMs: Long = 0L
+    private fun preprovisionSessionAsync(
+        callId: String,
+        roomName: String,
+        topology: com.example.util.rtc.CallTopologyMode,
+        memberPhones: List<String>
+    ) {
+        viewModelScope.launch {
+            val session = repository.provisionRtcSession(
+                callId = callId,
+                roomName = roomName,
+                topologyMode = topology,
+                participantPhones = memberPhones
+            )
+            if (_activeCall.value?.callId != callId) return@launch
+            activeProvisionedSession = session
+            _callProvisionWarning.value = if (session.isFallbackDegraded) session.statusMessage else null
+            webRtcManager.updateProvisionedIceServers(session.iceServers, session.turnProvider)
+            scheduleTurnCredentialRefresh(callId, roomName, topology, memberPhones, session)
+        }
+    }
 
-    fun sendVideoFrame(imageProxy: androidx.camera.core.ImageProxy) {
-        val active = _activeCall.value
-        if (active == null || active.durationSeconds < 0) {
-            imageProxy.close()
-            return
-        }
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastVideoFrameSentAtMs < 66L || !isProcessingVideoFrame.compareAndSet(false, true)) {
-            imageProxy.close()
-            return
-        }
-        lastVideoFrameSentAtMs = now
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-            try {
-                val base64Frame = mediaManager.processCameraFrame(imageProxy)
-                if (base64Frame != null && _activeCall.value?.callId == active.callId) {
-                    repository.sendCallSignal(
-                        callId = active.callId,
-                        eventType = "video_frame",
-                        extraData = org.json.JSONObject().apply {
-                            put("frame", base64Frame)
-                        }
-                    )
+    private fun scheduleTurnCredentialRefresh(
+        callId: String,
+        roomName: String,
+        topology: com.example.util.rtc.CallTopologyMode,
+        memberPhones: List<String>,
+        session: com.example.util.rtc.ProvisionedRtcSession
+    ) {
+        turnRefreshJob?.cancel()
+        val refreshDelayMs = ((session.ttlSeconds - 120).coerceAtLeast(180)) * 1000L
+        turnRefreshJob = viewModelScope.launch {
+            delay(refreshDelayMs)
+            if (_activeCall.value?.callId == callId) {
+                val refreshed = repository.provisionRtcSession(
+                    callId = callId,
+                    roomName = roomName,
+                    topologyMode = topology,
+                    participantPhones = memberPhones,
+                    forceRefresh = true
+                )
+                if (_activeCall.value?.callId == callId) {
+                    activeProvisionedSession = refreshed
+                    webRtcManager.updateProvisionedIceServers(refreshed.iceServers, refreshed.turnProvider)
                 }
-            } finally {
-                isProcessingVideoFrame.set(false)
             }
+        }
+    }
+
+    fun onCallPermissionsGranted(cameraGranted: Boolean, audioGranted: Boolean) {
+        if (cameraGranted) {
+            webRtcManager.onCameraPermissionGranted()
+        }
+        if (audioGranted) {
+            webRtcManager.onAudioPermissionGranted()
+        }
+    }
+
+    fun onRemoteVideoViewportChanged(widthPx: Int, heightPx: Int, isPiP: Boolean, isVisible: Boolean) {
+        if (_activeCallMeta.value?.topologyMode == com.example.util.rtc.CallTopologyMode.DIRECT_P2P) {
+            webRtcManager.sendViewportHintToRemote(widthPx, heightPx, isPiP, isVisible)
+        }
+    }
+
+    fun forceIceRestart() {
+        val current = _activeCall.value ?: return
+        val meta = _activeCallMeta.value ?: return
+        viewModelScope.launch {
+            val refreshed = repository.provisionRtcSession(
+                callId = current.callId,
+                roomName = meta.roomName,
+                topologyMode = meta.topologyMode,
+                participantPhones = meta.memberPhones,
+                forceRefresh = true
+            )
+            activeProvisionedSession = refreshed
+            _callProvisionWarning.value = if (refreshed.isFallbackDegraded) refreshed.statusMessage else null
+            webRtcManager.updateProvisionedIceServers(refreshed.iceServers, refreshed.turnProvider)
+            if (meta.topologyMode == com.example.util.rtc.CallTopologyMode.DIRECT_P2P) {
+                webRtcManager.triggerIceRestart()
+            }
+        }
+    }
+
+    fun startScreenShare(mediaProjectionData: android.content.Intent) {
+        val current = _activeCall.value ?: return
+        val meta = _activeCallMeta.value ?: return
+        if (meta.topologyMode == com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU) {
+            viewModelScope.launch {
+                val started = liveKitSfuEngine.startScreenShare(mediaProjectionData)
+                if (!started) {
+                    android.widget.Toast.makeText(
+                        getApplication(),
+                        "Could not start screen sharing on SFU room.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        } else {
+            // Escalate active 1:1 P2P call to LiveKit SFU so camera video + MediaProjection share coexist smoothly
+            escalateActiveCallToSfu(roomNameOverride = meta.roomName, pendingScreenShareData = mediaProjectionData)
+        }
+    }
+
+    fun stopScreenShare() {
+        viewModelScope.launch {
+            liveKitSfuEngine.stopScreenShare()
+        }
+    }
+
+    private fun escalateActiveCallToSfu(
+        roomNameOverride: String?,
+        pendingScreenShareData: android.content.Intent?
+    ) {
+        val current = _activeCall.value ?: return
+        val meta = _activeCallMeta.value ?: return
+        val targetRoom = roomNameOverride?.takeIf { it.isNotBlank() } ?: meta.roomName.ifBlank { "yaga_call_${current.callId}" }
+
+        viewModelScope.launch {
+            val provisioned = repository.provisionRtcSession(
+                callId = current.callId,
+                roomName = targetRoom,
+                topologyMode = com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU,
+                participantPhones = meta.memberPhones,
+                forceRefresh = true
+            )
+            if (_activeCall.value?.callId != current.callId) return@launch
+            activeProvisionedSession = provisioned
+
+            if (!provisioned.hasLiveKitCredentials()) {
+                _callProvisionWarning.value = provisioned.statusMessage
+                android.widget.Toast.makeText(
+                    getApplication(),
+                    provisioned.statusMessage ?: "LiveKit SFU token unavailable for screen sharing.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+
+            if (pendingScreenShareData != null) {
+                repository.sendCallSignal(
+                    callId = current.callId,
+                    eventType = "call_upgrade_sfu",
+                    extraData = org.json.JSONObject().apply {
+                        put("roomName", targetRoom)
+                    }
+                )
+            }
+
+            webRtcManager.endCall()
+            _activeCallMeta.value = meta.copy(roomName = targetRoom, topologyMode = com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU)
+            val connected = liveKitSfuEngine.connectToRoom(
+                callId = current.callId,
+                callerTitle = current.participantName,
+                provisioned = provisioned,
+                enableCamera = lastLocalCameraEnabled && current.type == "VIDEO",
+                enableMic = !lastLocalMuted,
+                participantCountHint = (meta.memberPhones.size + 1).coerceAtLeast(2)
+            )
+            if (connected && pendingScreenShareData != null) {
+                liveKitSfuEngine.startScreenShare(pendingScreenShareData)
+            }
+        }
+    }
+
+    fun setCallMuted(muted: Boolean) {
+        lastLocalMuted = muted
+        if (_activeCallMeta.value?.topologyMode == com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU) {
+            viewModelScope.launch { liveKitSfuEngine.setMicrophoneEnabled(!muted) }
+        } else {
+            webRtcManager.setMuted(muted)
+        }
+        try {
+            audioManager.isMicrophoneMute = muted
+        } catch (_: Exception) {
+        }
+        _activeCall.value?.let { call ->
+            repository.sendCallSignal(
+                callId = call.callId,
+                eventType = "call_media_state",
+                extraData = org.json.JSONObject().apply {
+                    put("isCameraOn", lastLocalCameraEnabled)
+                    put("isMuted", muted)
+                }
+            )
+        }
+    }
+
+    fun setCallSpeakerphone(speakerOn: Boolean) {
+        desiredSpeakerOn = speakerOn
+        if (_activeCall.value != null) {
+            applySpeakerRouting(speakerOn)
+        }
+    }
+
+    fun setCallCameraEnabled(enabled: Boolean) {
+        lastLocalCameraEnabled = enabled
+        if (_activeCallMeta.value?.topologyMode == com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU) {
+            viewModelScope.launch { liveKitSfuEngine.setCameraEnabled(enabled) }
+        } else {
+            webRtcManager.setCameraEnabled(enabled)
+        }
+        _activeCall.value?.let { call ->
+            repository.sendCallSignal(
+                callId = call.callId,
+                eventType = "call_media_state",
+                extraData = org.json.JSONObject().apply {
+                    put("isCameraOn", enabled)
+                    put("isMuted", lastLocalMuted)
+                }
+            )
+        }
+    }
+
+    fun flipCallCamera() {
+        if (_activeCallMeta.value?.topologyMode == com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU) {
+            liveKitSfuEngine.switchCamera()
+        } else {
+            webRtcManager.switchCamera()
+        }
+    }
+
+    fun sendCallReaction(emoji: String) {
+        _activeCall.value?.let { call ->
+            repository.sendCallSignal(
+                callId = call.callId,
+                eventType = "call_reaction",
+                extraData = org.json.JSONObject().apply {
+                    put("emoji", emoji)
+                }
+            )
         }
     }
 
@@ -279,12 +716,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startCall(participantName: String, participantPhone: String, isVideo: Boolean) {
-        if (!com.example.util.NetworkAndCacheHelper.isNetworkConnected(getApplication())) {
-            android.widget.Toast.makeText(getApplication(), "No internet connection available. Cannot place call.", android.widget.Toast.LENGTH_SHORT).show()
+        if (!com.example.util.NetworkAndCacheHelper.isNetworkConnected(getApplication()) ||
+            !com.example.data.SupabaseConfig.isNetworkAvailable()
+        ) {
+            android.widget.Toast.makeText(
+                getApplication(),
+                "No internet connection available. Cannot place call.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
         val callId = java.util.UUID.randomUUID().toString()
+        val roomName = "yaga_call_$callId"
+        isRemoteCameraOn.value = isVideo
+        isRemoteMuted.value = false
+        lastLocalCameraEnabled = isVideo
+        lastLocalMuted = false
+        desiredSpeakerOn = true
+        remoteVideoFrame.value = null
+        _callProvisionWarning.value = null
+
         val newCall = CallLogEntity(
             callId = callId,
             participantId = "usr_" + participantPhone.filter { it.isDigit() },
@@ -295,20 +747,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             type = if (isVideo) "VIDEO" else "VOICE",
             direction = "OUTGOING"
         )
-        _activeCall.value = newCall
-        setCallAudioMode(true)
-
-        repository.sendCallSignal(
+        _activeCallMeta.value = ActiveCallMeta(
             callId = callId,
-            eventType = "call_invite",
-            extraData = org.json.JSONObject().apply {
-                put("type", newCall.type)
-            }
+            roomName = roomName,
+            isGroup = false,
+            topologyMode = com.example.util.rtc.CallTopologyMode.DIRECT_P2P
         )
+        _activeCall.value = newCall
+        setCallAudioMode(true, desiredSpeakerOn)
+        webRtcManager.startLocalPreview(callId, isVideo = isVideo)
+        preprovisionSessionAsync(
+            callId = callId,
+            roomName = roomName,
+            topology = com.example.util.rtc.CallTopologyMode.DIRECT_P2P,
+            memberPhones = listOfNotNull(participantPhone.takeIf { it.isNotBlank() })
+        )
+        startCallNetworkMonitor(callId)
+
+        viewModelScope.launch {
+            val sent = repository.sendCallSignalReliable(
+                callId = callId,
+                eventType = "call_invite",
+                extraData = org.json.JSONObject().apply {
+                    put("type", newCall.type)
+                    put("roomName", roomName)
+                    put("isGroup", false)
+                }
+            )
+            if (!sent && _activeCall.value?.callId == callId) {
+                cancelCallWithToast("Unable to connect call. Check your internet connection.")
+            }
+        }
 
         callTimerJob?.cancel()
         callTimerJob = viewModelScope.launch {
-            // Wait 45s for real connection, then auto-end call since no one answered
             delay(45000)
             if (_activeCall.value?.callId == newCall.callId && (_activeCall.value?.durationSeconds ?: -1) < 0) {
                 endActiveCall()
@@ -316,10 +788,194 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun connectRealtimeCall(call: CallLogEntity) {
+    fun startGroupCall(
+        conversationId: String,
+        groupTitle: String,
+        memberPhones: List<String>,
+        isVideo: Boolean
+    ) {
+        if (!com.example.util.NetworkAndCacheHelper.isNetworkConnected(getApplication()) ||
+            !com.example.data.SupabaseConfig.isNetworkAvailable()
+        ) {
+            android.widget.Toast.makeText(
+                getApplication(),
+                "No internet connection available. Cannot start group call.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val callId = java.util.UUID.randomUUID().toString()
+        val roomName = "yaga_group_${conversationId.filter { it.isLetterOrDigit() || it == '_' }.take(28)}_${callId.take(8)}"
+        isRemoteCameraOn.value = isVideo
+        isRemoteMuted.value = false
+        lastLocalCameraEnabled = isVideo
+        lastLocalMuted = false
+        desiredSpeakerOn = true
+        remoteVideoFrame.value = null
+        _callProvisionWarning.value = null
+
+        val cleanMembers = memberPhones.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(8)
+        val groupCall = CallLogEntity(
+            callId = callId,
+            participantId = conversationId,
+            participantName = groupTitle.ifBlank { "Group Call" },
+            participantPhone = cleanMembers.joinToString(","),
+            timestamp = System.currentTimeMillis(),
+            durationSeconds = 0,
+            type = if (isVideo) "VIDEO" else "VOICE",
+            direction = "OUTGOING"
+        )
+        _activeCallMeta.value = ActiveCallMeta(
+            callId = callId,
+            roomName = roomName,
+            isGroup = true,
+            conversationId = conversationId,
+            memberPhones = cleanMembers,
+            topologyMode = com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU
+        )
+        _activeCall.value = groupCall
+        setCallAudioMode(true, desiredSpeakerOn)
+        startCallNetworkMonitor(callId)
+
+        viewModelScope.launch {
+            repository.sendCallSignalReliable(
+                callId = callId,
+                eventType = "call_invite",
+                extraData = org.json.JSONObject().apply {
+                    put("type", groupCall.type)
+                    put("roomName", roomName)
+                    put("isGroup", true)
+                    put("conversationId", conversationId)
+                    put("memberPhones", org.json.JSONArray(cleanMembers))
+                }
+            )
+            connectRealtimeCall(groupCall, isInitiator = true)
+        }
+    }
+
+    private fun startCallNetworkMonitor(callId: String) {
+        callNetworkMonitorJob?.cancel()
+        callNetworkMonitorJob = viewModelScope.launch {
+            var offlineConsecutiveChecks = 0
+            while (_activeCall.value?.callId == callId) {
+                delay(1200)
+                val current = _activeCall.value ?: break
+                if (current.callId != callId) break
+                val connected = com.example.util.NetworkAndCacheHelper.isNetworkConnected(getApplication()) &&
+                    com.example.data.SupabaseConfig.isNetworkAvailable()
+                if (!connected) {
+                    offlineConsecutiveChecks++
+                    val maxOfflineChecks = if (current.durationSeconds < 0) 2 else 3
+                    if (offlineConsecutiveChecks >= maxOfflineChecks) {
+                        cancelCallWithToast("No internet connection. Call ended.")
+                        break
+                    }
+                } else {
+                    offlineConsecutiveChecks = 0
+                    if (_activeCallMeta.value?.topologyMode == com.example.util.rtc.CallTopologyMode.DIRECT_P2P) {
+                        webRtcManager.refreshAdaptivePolicy()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelCallWithToast(message: String) {
+        cleanupTerminatedCallState()
+        android.widget.Toast.makeText(getApplication(), message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun cleanupTerminatedCallState() {
+        val lastDuration = _activeCall.value?.durationSeconds ?: 0
+        val summary = telemetryCollector.buildSessionSummary(maxOf(0, lastDuration))
+        if (summary != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.uploadCallTelemetrySummary(summary)
+            }
+        }
+        telemetryCollector.reset()
+
+        com.example.service.IncomingCallRingtoneService.stopRingtone(getApplication())
+        com.example.service.CallMediaForegroundService.stop(getApplication())
+        callNetworkMonitorJob?.cancel()
+        callNetworkMonitorJob = null
+        callTimerJob?.cancel()
+        callTimerJob = null
+        turnRefreshJob?.cancel()
+        turnRefreshJob = null
+        setCallAudioMode(false)
+        _activeCall.value = null
+        _activeCallMeta.value = null
+        activeProvisionedSession = null
+        _callProvisionWarning.value = null
+        mediaManager.stopRecording()
+        webRtcManager.endCall()
+        liveKitSfuEngine.disconnect()
+        remoteVideoFrame.value = null
+    }
+
+    private fun connectRealtimeCall(call: CallLogEntity, isInitiator: Boolean) {
         callTimerJob?.cancel()
         _activeCall.value = call.copy(durationSeconds = 0)
-        mediaManager.startRecording()
+        val meta = _activeCallMeta.value
+        val isVideo = call.type == "VIDEO"
+
+        com.example.service.CallMediaForegroundService.startForCall(
+            context = getApplication(),
+            callerName = call.participantName,
+            isVideo = isVideo
+        )
+
+        if (meta?.topologyMode == com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU) {
+            viewModelScope.launch {
+                val provisioned = activeProvisionedSession?.takeIf {
+                    it.callId == call.callId && it.hasLiveKitCredentials() && !it.isExpiringSoon()
+                } ?: repository.provisionRtcSession(
+                    callId = call.callId,
+                    roomName = meta.roomName,
+                    topologyMode = com.example.util.rtc.CallTopologyMode.LIVEKIT_SFU,
+                    participantPhones = meta.memberPhones,
+                    forceRefresh = true
+                )
+                if (_activeCall.value?.callId != call.callId) return@launch
+                activeProvisionedSession = provisioned
+                val connected = liveKitSfuEngine.connectToRoom(
+                    callId = call.callId,
+                    callerTitle = call.participantName,
+                    provisioned = provisioned,
+                    enableCamera = isVideo && lastLocalCameraEnabled,
+                    enableMic = !lastLocalMuted,
+                    participantCountHint = (meta.memberPhones.size + 1).coerceAtLeast(3)
+                )
+                if (!connected) {
+                    _callProvisionWarning.value = provisioned.statusMessage
+                        ?: liveKitSfuEngine.statusError.value
+                        ?: "SFU room could not connect; check LiveKit provisioning."
+                }
+            }
+        } else {
+            viewModelScope.launch {
+                val provisioned = activeProvisionedSession?.takeIf {
+                    it.callId == call.callId && !it.isExpiringSoon()
+                } ?: repository.provisionRtcSession(
+                    callId = call.callId,
+                    roomName = meta?.roomName ?: "yaga_call_${call.callId}",
+                    topologyMode = com.example.util.rtc.CallTopologyMode.DIRECT_P2P,
+                    participantPhones = meta?.memberPhones ?: emptyList()
+                )
+                if (_activeCall.value?.callId != call.callId) return@launch
+                activeProvisionedSession = provisioned
+                _callProvisionWarning.value = if (provisioned.isFallbackDegraded) provisioned.statusMessage else null
+                webRtcManager.startCallSession(
+                    callId = call.callId,
+                    isInitiator = isInitiator,
+                    isVideo = isVideo,
+                    servers = provisioned.iceServers,
+                    turnProvider = provisioned.turnProvider
+                )
+            }
+        }
 
         callTimerJob = viewModelScope.launch {
             var secs = 0
@@ -331,37 +987,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun triggerSimulatedIncomingCall() {
-        val names = listOf("Gervais Ndayishimiye", "Clara Inamahoro", "Anicet Nkurunziza", "Bella Uwase", "Elysée Mugisha")
-        val phones = listOf("+257 71 222 111", "+257 75 999 888", "+257 68 444 333", "+257 79 111 222", "+257 61 333 444")
-        val idx = (names.indices).random()
-        val isVideo = java.util.Random().nextBoolean()
-
-        val incomingCall = CallLogEntity(
-            callId = java.util.UUID.randomUUID().toString(),
-            participantId = "usr_" + phones[idx].filter { it.isDigit() },
-            participantName = names[idx],
-            participantPhone = phones[idx],
-            timestamp = System.currentTimeMillis(),
-            durationSeconds = -1,
-            type = if (isVideo) "VIDEO" else "VOICE",
-            direction = "INCOMING"
-        )
-        _activeCall.value = incomingCall
-    }
-
     fun acceptIncomingCall() {
         val currentCall = _activeCall.value ?: return
-        repository.sendCallSignal(currentCall.callId, "call_accept")
-        setCallAudioMode(true)
-        connectRealtimeCall(currentCall)
+        if (!com.example.util.NetworkAndCacheHelper.isNetworkConnected(getApplication()) ||
+            !com.example.data.SupabaseConfig.isNetworkAvailable()
+        ) {
+            cancelCallWithToast("No internet connection. Cannot accept call.")
+            return
+        }
+        com.example.service.IncomingCallRingtoneService.stopRingtone(getApplication())
+        setCallAudioMode(true, desiredSpeakerOn)
+        connectRealtimeCall(currentCall, isInitiator = false)
+        viewModelScope.launch {
+            val sent = repository.sendCallSignalReliable(currentCall.callId, "call_accept")
+            if (!sent && _activeCall.value?.callId == currentCall.callId) {
+                cancelCallWithToast("Connection lost. Call could not connect.")
+            }
+        }
     }
 
     fun endActiveCall() {
         val currentCall = _activeCall.value
-        callTimerJob?.cancel()
-        callTimerJob = null
-        setCallAudioMode(false)
+        cleanupTerminatedCallState()
         if (currentCall != null) {
             repository.sendCallSignal(currentCall.callId, "call_end")
             viewModelScope.launch {
@@ -374,29 +1021,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.recordCallMessage(finalCall)
             }
         }
-        _activeCall.value = null
-        mediaManager.stopRecording()
-        remoteVideoFrame.value = null
     }
 
-    private fun setCallAudioMode(active: Boolean) {
+    private fun setCallAudioMode(active: Boolean, speakerOn: Boolean = desiredSpeakerOn) {
         try {
             if (active) {
+                requestVoiceAudioFocus()
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                audioManager.isSpeakerphoneOn = true
+                audioManager.isMicrophoneMute = lastLocalMuted
+                applySpeakerRouting(speakerOn)
             } else {
-                audioManager.mode = AudioManager.MODE_NORMAL
+                audioManager.isMicrophoneMute = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try {
+                        audioManager.clearCommunicationDevice()
+                    } catch (_: Exception) {
+                    }
+                }
+                @Suppress("DEPRECATION")
                 audioManager.isSpeakerphoneOn = false
+                audioManager.mode = AudioManager.MODE_NORMAL
+                abandonVoiceAudioFocus()
             }
-        } catch (e: Exception) {
-            // ignore
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun applySpeakerRouting(speakerOn: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val devices = audioManager.availableCommunicationDevices
+                val targetDevice = if (speakerOn) {
+                    devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                } else {
+                    devices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                    } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                }
+                if (targetDevice != null) {
+                    audioManager.setCommunicationDevice(targetDevice)
+                }
+            }
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = speakerOn
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun requestVoiceAudioFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (callAudioFocusRequest == null) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    callAudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(false)
+                        .setOnAudioFocusChangeListener { }
+                        .build()
+                }
+                callAudioFocusRequest?.let { audioManager.requestAudioFocus(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonVoiceAudioFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                callAudioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
         }
     }
 
     override fun onCleared() {
         super.onCleared()
+        com.example.service.CallMediaForegroundService.stop(getApplication())
         mediaManager.release()
+        webRtcManager.release()
+        liveKitSfuEngine.disconnect()
         repository.stopRealtimeSync()
+    }
+
+    fun deleteCallLog(log: CallLogEntity) {
+        viewModelScope.launch {
+            repository.deleteCallLog(log)
+        }
     }
 
     fun clearCallLogs() {
@@ -490,6 +1217,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _themeMode = MutableStateFlow(settingsStore.themeMode) // "LIGHT", "DARK", "SYSTEM"
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
+    private val _dynamicColorsEnabled = MutableStateFlow(settingsStore.dynamicColorsEnabled)
+    val dynamicColorsEnabled: StateFlow<Boolean> = _dynamicColorsEnabled.asStateFlow()
+
+    private val _fontScaleMode = MutableStateFlow(settingsStore.fontScaleMode) // "COMPACT", "NORMAL", "LARGE"
+    val fontScaleMode: StateFlow<String> = _fontScaleMode.asStateFlow()
+
     private val _currency = MutableStateFlow(settingsStore.currency)
     val currency: StateFlow<String> = _currency.asStateFlow()
 
@@ -508,11 +1241,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _marketAlerts = MutableStateFlow(settingsStore.marketAlerts)
     val marketAlerts: StateFlow<Boolean> = _marketAlerts.asStateFlow()
 
+    private val _friendAlerts = MutableStateFlow(settingsStore.friendAlerts)
+    val friendAlerts: StateFlow<Boolean> = _friendAlerts.asStateFlow()
+
+    private val _soundAndVibration = MutableStateFlow(settingsStore.soundAndVibration)
+    val soundAndVibration: StateFlow<Boolean> = _soundAndVibration.asStateFlow()
+
+    private val _hideNotificationPreviews = MutableStateFlow(settingsStore.hideNotificationPreviews)
+    val hideNotificationPreviews: StateFlow<Boolean> = _hideNotificationPreviews.asStateFlow()
+
     private val _mediaAutoDownload = MutableStateFlow(settingsStore.mediaAutoDownload)
     val mediaAutoDownload: StateFlow<String> = _mediaAutoDownload.asStateFlow()
 
+    private val _dataSaverMode = MutableStateFlow(settingsStore.dataSaverMode)
+    val dataSaverMode: StateFlow<Boolean> = _dataSaverMode.asStateFlow()
+
     private val _autoBackupWifiOnly = MutableStateFlow(settingsStore.autoBackupWifiOnly)
     val autoBackupWifiOnly: StateFlow<Boolean> = _autoBackupWifiOnly.asStateFlow()
+
+    private val _enterToSend = MutableStateFlow(settingsStore.enterToSend)
+    val enterToSend: StateFlow<Boolean> = _enterToSend.asStateFlow()
+
+    private val _typingIndicatorsEnabled = MutableStateFlow(settingsStore.typingIndicatorsEnabled)
+    val typingIndicatorsEnabled: StateFlow<Boolean> = _typingIndicatorsEnabled.asStateFlow()
+
+    private val _hapticsEnabled = MutableStateFlow(settingsStore.hapticsEnabled)
+    val hapticsEnabled: StateFlow<Boolean> = _hapticsEnabled.asStateFlow()
+
+    private val _isSyncingAll = MutableStateFlow(false)
+    val isSyncingAll: StateFlow<Boolean> = _isSyncingAll.asStateFlow()
 
     private val _appCacheSizeBytes = MutableStateFlow(
         com.example.util.NetworkAndCacheHelper.getAppCacheSizeBytes(application)
@@ -530,6 +1287,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.example.util.NotificationHelper.isEnabled = _notificationsEnabled.value
         com.example.util.NotificationHelper.chatAlertsEnabled = _chatAlerts.value
         com.example.util.NotificationHelper.marketAlertsEnabled = _marketAlerts.value
+        com.example.util.NotificationHelper.friendAlertsEnabled = _friendAlerts.value
+        com.example.util.NotificationHelper.soundAndVibrationEnabled = _soundAndVibration.value
+        com.example.util.NotificationHelper.hideNotificationPreviews = _hideNotificationPreviews.value
 
         viewModelScope.launch(Dispatchers.IO) {
             val user = repository.getCurrentUserDirect()
@@ -546,8 +1306,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.fetchProductsAndSync()
                 repository.syncLastMessageStateForConversations()
                 if (user != null && user.isOnboarded) {
-                    repository.fetchSellerProfileAndSync(user.userId)
+                    val authUid = com.example.data.SupabaseConfig.getCurrentAuthUserId()
+                    if (settingsStore.pendingSellerProfileSyncUserId == user.userId) {
+                        val pendingLocal = repository.getSellerProfileDirect(user.userId)
+                        if (pendingLocal != null && repository.syncSellerProfileToSupabase(pendingLocal, forceRetry = true)) {
+                            settingsStore.pendingSellerProfileSyncUserId = null
+                        }
+                    }
+                    repository.fetchSellerProfileAndSync(
+                        userId = user.userId,
+                        authUserId = authUid,
+                        forceRetry = true
+                    )
                     repository.syncNegotiationsFromRemote()
+                    repository.syncStoriesFromSupabase()
+                    repository.syncPublicChannelsAndPosts()
+                    repository.syncGiftsAndUpdateOrders()
                 }
             } catch (e: Exception) {
                 com.example.data.SupabaseConfig.logErrorOrNetworkWarning("MainViewModel", "initial product fetch", e)
@@ -611,6 +1385,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             repository.syncNegotiationsFromRemote()
                             repository.fetchSellerOrdersAndSync(currUser.userId)
                             repository.fetchBuyerOrdersAndSync(currUser.userId)
+                            repository.syncGiftsAndUpdateOrders()
+                            if (settingsStore.pendingSellerProfileSyncUserId == currUser.userId) {
+                                val pendingProfile = repository.getSellerProfileDirect(currUser.userId)
+                                if (pendingProfile != null && repository.syncSellerProfileToSupabase(pendingProfile, forceRetry = false)) {
+                                    settingsStore.pendingSellerProfileSyncUserId = null
+                                }
+                            } else if (sellerProfile.value == null) {
+                                repository.fetchSellerProfileAndSync(
+                                    userId = currUser.userId,
+                                    authUserId = com.example.data.SupabaseConfig.getCurrentAuthUserId(),
+                                    forceRetry = false
+                                )
+                            }
+                            repository.syncStoriesFromSupabase()
+                            repository.syncPublicChannelsAndPosts()
 
                             // Auto-backup on Wi-Fi once every 24h when enabled
                             if (_autoBackupWifiOnly.value &&
@@ -705,7 +1494,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         repository.saveUser(userToUse, isNewLogin = true)
-                        repository.fetchSellerProfileAndSync(userToUse.userId)
+                        repository.fetchSellerProfileAndSync(
+                            userId = userToUse.userId,
+                            authUserId = authResult.userId,
+                            forceRetry = true
+                        )
                         _onboardingStep.value = 6
                         onResult("LOGGED_IN")
                     }
@@ -962,6 +1755,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Ignore
                 }
             }
+        } else if (tabIndex == 1) {
+            val curr = currentUser.value
+            if (curr != null && sellerProfile.value == null) {
+                viewModelScope.launch {
+                    repository.fetchSellerProfileAndSync(
+                        userId = curr.userId,
+                        authUserId = com.example.data.SupabaseConfig.getCurrentAuthUserId(),
+                        forceRetry = false
+                    )
+                }
+            }
+        } else if (tabIndex == 2) {
+            refreshUpdates(forceRetry = false)
         }
     }
 
@@ -1008,6 +1814,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 selectTab(0)
                 toggleYagaFriendsPage(true)
             }
+            "GIFTS" -> {
+                selectTab(3)
+                toggleMyGiftsScreen(true)
+            }
         }
     }
 
@@ -1016,6 +1826,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun handleBackNavigation(): Boolean {
         if (activeCall.value != null) {
             endActiveCall()
+            return true
+        }
+        if (activeGiftToUnwrap.value != null) {
+            openGiftUnwrap(null)
+            return true
+        }
+        if (showGiftComposerDialog.value) {
+            closeGiftComposer()
             return true
         }
         if (selectedStory.value != null) {
@@ -1038,6 +1856,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toggleCreateGroupDialog(false)
             return true
         }
+        if (showMyGiftsScreen.value) {
+            toggleMyGiftsScreen(false)
+            return true
+        }
+        if (activeConversationId.value != null) {
+            closeConversation()
+            return true
+        }
+        if (selectedProduct.value != null) {
+            closeProductDetail()
+            return true
+        }
         if (showYagaAiScreen.value) {
             toggleYagaAiScreen(false)
             return true
@@ -1057,14 +1887,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (showOrderTrackingScreen.value) {
             toggleOrderTracking(false)
-            return true
-        }
-        if (activeConversationId.value != null) {
-            closeConversation()
-            return true
-        }
-        if (selectedProduct.value != null) {
-            closeProductDetail()
             return true
         }
         if (showInquiriesInbox.value) {
@@ -1131,6 +1953,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val convId = repository.openOrCreateDirectConversation(user)
             _showYagaFriendsPage.value = false
+            _showYagaAiScreen.value = false
+            _currentTab.value = 0
+            openConversation(convId)
+        }
+    }
+
+    fun openDirectShopChat(
+        sellerId: String,
+        ownerUserId: String,
+        storeName: String,
+        storePhone: String,
+        storeLogoUrl: String
+    ) {
+        viewModelScope.launch {
+            val convId = repository.openDirectShopConversation(
+                sellerId = sellerId,
+                ownerUserId = ownerUserId,
+                storeName = storeName,
+                storePhone = storePhone,
+                storeLogoUrl = storeLogoUrl
+            )
+            _showYagaAiScreen.value = false
             _currentTab.value = 0
             openConversation(convId)
         }
@@ -1186,6 +2030,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun retryMessageSend(messageId: String) {
+        viewModelScope.launch {
+            repository.retryFailedMessage(messageId)
+        }
+    }
+
+    fun cancelMediaUpload(messageId: String) {
+        viewModelScope.launch {
+            repository.cancelMediaUpload(messageId)
+        }
+    }
+
+    fun downloadChatMedia(messageId: String, mediaUrl: String, mediaType: String = "", fileName: String? = null) {
+        repository.startMediaDownload(messageId, mediaUrl, mediaType, fileName)
+    }
+
     fun toggleMessageReaction(messageId: String, emoji: String) {
         viewModelScope.launch {
             repository.toggleMessageReaction(messageId, emoji)
@@ -1216,8 +2076,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun editMessage(conversationId: String, messageId: String, newText: String) {
+        viewModelScope.launch {
+            repository.editMessage(conversationId, messageId, newText)
+        }
+    }
+
+    fun deleteMessage(conversationId: String, messageId: String) {
+        viewModelScope.launch {
+            repository.deleteMessage(conversationId, messageId)
+        }
+    }
+
     fun sendTypingStatus(conversationId: String, isTyping: Boolean) {
-        repository.sendTypingStatus(conversationId, isTyping)
+        repository.sendTypingStatus(
+            conversationId = conversationId,
+            isTyping = isTyping,
+            enabled = _typingIndicatorsEnabled.value
+        )
     }
 
     private val isLoggingOut = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1228,6 +2104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         setCallAudioMode(false)
         _activeCall.value = null
         mediaManager.stopRecording()
+        webRtcManager.endCall()
         remoteVideoFrame.value = null
 
         _profileSetupError.value = null
@@ -1258,6 +2135,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _showOrderTrackingScreen.value = false
         _showEditProfileDialog.value = false
         _showInquiriesInbox.value = false
+        _showMyGiftsScreen.value = false
+        _showGiftComposerDialog.value = false
+        _giftComposerProduct.value = null
+        _giftComposerRecipient.value = null
+        _activeGiftToUnwrap.value = null
 
         _searchQuery.value = ""
         _selectedCategory.value = "ALL"
@@ -1275,7 +2157,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 setCallAudioMode(false)
                 _activeCall.value = null
                 mediaManager.stopRecording()
+                webRtcManager.endCall()
                 remoteVideoFrame.value = null
+                repository.syncPendingSellerProfileBeforeLogout(settingsStore.pendingSellerProfileSyncUserId)
+                settingsStore.pendingSellerProfileSyncUserId = null
                 repository.logoutUser()
                 resetAllUiAndNavigationState()
             } finally {
@@ -1293,6 +2178,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 setCallAudioMode(false)
                 _activeCall.value = null
                 mediaManager.stopRecording()
+                webRtcManager.endCall()
                 remoteVideoFrame.value = null
 
                 val user = repository.getCurrentUserDirect()
@@ -1302,18 +2188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.logoutUser()
                 }
                 settingsStore.clearAll()
-                _themeMode.value = settingsStore.themeMode
-                _currency.value = settingsStore.currency
-                _language.value = settingsStore.language
-                _region.value = settingsStore.region
-                _notificationsEnabled.value = settingsStore.notificationsEnabled
-                _chatAlerts.value = settingsStore.chatAlerts
-                _marketAlerts.value = settingsStore.marketAlerts
-                _mediaAutoDownload.value = settingsStore.mediaAutoDownload
-                _autoBackupWifiOnly.value = settingsStore.autoBackupWifiOnly
-                com.example.util.NotificationHelper.isEnabled = _notificationsEnabled.value
-                com.example.util.NotificationHelper.chatAlertsEnabled = _chatAlerts.value
-                com.example.util.NotificationHelper.marketAlertsEnabled = _marketAlerts.value
+                syncStateFlowsFromSettingsStore()
                 resetAllUiAndNavigationState()
             } finally {
                 isLoggingOut.set(false)
@@ -1521,7 +2396,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val user = currentUser.value ?: return
         com.example.data.SupabaseConfig.resetBackoff()
         viewModelScope.launch {
-            repository.fetchSellerProfileAndSync(user.userId)
+            if (settingsStore.pendingSellerProfileSyncUserId == user.userId) {
+                val pendingProfile = repository.getSellerProfileDirect(user.userId)
+                if (pendingProfile != null && repository.syncSellerProfileToSupabase(pendingProfile, forceRetry = true)) {
+                    settingsStore.pendingSellerProfileSyncUserId = null
+                }
+            }
+            repository.fetchSellerProfileAndSync(
+                userId = user.userId,
+                authUserId = com.example.data.SupabaseConfig.getCurrentAuthUserId(),
+                forceRetry = true
+            )
             repository.fetchSellerOrdersAndSync(user.userId)
             repository.fetchProductsAndSync()
         }
@@ -1661,6 +2546,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.startProductInquiry(product)
             _selectedProduct.value = null
+            _showYagaAiScreen.value = false
             _currentTab.value = 0 // navigate to chat to view inquiry
             val bId = currentUser.value?.userId ?: "usr_self_101"
             val convId = "shop_inquiry_" + product.productId + "_" + bId
@@ -1694,11 +2580,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun getProductReviews(productId: String) = repository.getProductReviews(productId)
 
-    // Story Actions
-    fun openStory(story: StoryEntity) {
+    // Story & Updates Actions
+    fun refreshUpdates(forceRetry: Boolean = true) {
+        if (_isUpdatesSyncing.value) return
+        viewModelScope.launch {
+            _isUpdatesSyncing.value = true
+            try {
+                if (forceRetry) {
+                    com.example.data.SupabaseConfig.resetBackoff()
+                }
+                val storiesOk = repository.syncStoriesFromSupabase(forceRetry = forceRetry)
+                val channelsOk = repository.syncPublicChannelsAndPosts(forceRetry = forceRetry)
+                if (forceRetry) {
+                    _updatesStatusMessage.value = if (storiesOk || channelsOk) {
+                        "Updates synced with Supabase"
+                    } else {
+                        "Showing cached updates (check connection)"
+                    }
+                }
+            } catch (e: Exception) {
+                com.example.data.SupabaseConfig.logErrorOrNetworkWarning("MainViewModel", "refreshing updates", e)
+                if (forceRetry) {
+                    _updatesStatusMessage.value = "Unable to sync updates right now"
+                }
+            } finally {
+                _isUpdatesSyncing.value = false
+            }
+        }
+    }
+
+    fun clearUpdatesStatusMessage() {
+        _updatesStatusMessage.value = null
+    }
+
+    fun openStory(story: StoryEntity, alreadyViewed: Boolean = false) {
         _selectedStory.value = story
         viewModelScope.launch {
-            repository.viewStory(story.storyId)
+            repository.viewStory(story.storyId, shouldIncrementRemote = !alreadyViewed)
         }
     }
 
@@ -1715,9 +2633,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mediaUri: String? = null,
         backdropTheme: String = "emerald"
     ) {
+        if (_isPublishingStory.value) return
         viewModelScope.launch {
-            repository.postStory(caption, mediaUri, backdropTheme, getApplication())
-            _showCreateStoryDialog.value = false
+            _isPublishingStory.value = true
+            try {
+                val result = repository.postStory(caption, mediaUri, backdropTheme, getApplication())
+                _showCreateStoryDialog.value = false
+                _updatesStatusMessage.value = when {
+                    result.mediaUploadFailed && !result.syncedToCloud ->
+                        "Status saved locally; image & cloud sync will retry"
+                    result.mediaUploadFailed ->
+                        "Status synced, but photo upload failed"
+                    result.syncedToCloud ->
+                        "Status published to Supabase"
+                    else ->
+                        "Status saved locally (sync pending)"
+                }
+            } finally {
+                _isPublishingStory.value = false
+            }
+        }
+    }
+
+    fun deleteStory(story: StoryEntity) {
+        viewModelScope.launch {
+            if (_selectedStory.value?.storyId == story.storyId) {
+                _selectedStory.value = null
+            }
+            val deletedRemotely = repository.deleteStory(story.storyId)
+            _updatesStatusMessage.value = if (deletedRemotely) {
+                "Status deleted from Supabase"
+            } else {
+                "Status removed locally"
+            }
+        }
+    }
+
+    fun createPublicChannel(channel: MarketChannel) {
+        viewModelScope.launch {
+            val ok = repository.publishPublicChannel(channel)
+            _updatesStatusMessage.value = if (ok) {
+                "Channel '${channel.name}' published to Supabase"
+            } else {
+                "Channel saved locally"
+            }
+        }
+    }
+
+    fun publishChannelPost(post: ChannelPost) {
+        viewModelScope.launch {
+            val (_, ok) = repository.publishChannelPost(post, getApplication())
+            _updatesStatusMessage.value = if (ok) {
+                "Post published to Supabase"
+            } else {
+                "Post saved locally"
+            }
+        }
+    }
+
+    fun submitChannelComment(postId: String, comment: ChannelComment) {
+        viewModelScope.launch {
+            repository.publishChannelComment(postId, comment)
+        }
+    }
+
+    fun syncChannelFollow(channelId: String, nextFollowersCount: Int) {
+        viewModelScope.launch {
+            repository.syncChannelFollowCount(channelId, nextFollowersCount)
+        }
+    }
+
+    fun syncChannelPostEngagement(postId: String, likesCount: Int? = null, sharesCount: Int? = null) {
+        viewModelScope.launch {
+            repository.syncChannelPostEngagement(postId, likesCount, sharesCount)
         }
     }
 
@@ -1740,6 +2728,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             repository.sendMessage(targetConvId, "Replying to story: '$reply'")
+        }
+    }
+
+    fun openDatingMatchChat(match: DatingMatch, initialMessage: String? = null) {
+        viewModelScope.launch {
+            val otherProfile = match.profile
+            val targetConvId = match.conversationId.ifBlank { "conv_date_${match.otherUserId}" }
+            val existingConv = conversations.value.firstOrNull {
+                it.conversationId == targetConvId ||
+                    (!it.isGroup &&
+                        !it.conversationId.startsWith("shop_inquiry_") &&
+                        !it.conversationId.startsWith("conv_order_") &&
+                        it.participantId == match.otherUserId)
+            }
+            val resolvedConvId = existingConv?.conversationId ?: targetConvId.also { newId ->
+                repository.ensureConversationExists(
+                    conversationId = newId,
+                    participantId = match.otherUserId,
+                    participantName = otherProfile?.displayName?.ifBlank { "Date Me Match" } ?: "Date Me Match",
+                    participantPhone = "",
+                    participantAvatar = otherProfile?.photoUrls?.firstOrNull().orEmpty()
+                )
+            }
+            if (!initialMessage.isNullOrBlank()) {
+                repository.sendMessage(resolvedConvId, initialMessage.trim())
+            }
+            openConversation(resolvedConvId)
         }
     }
 
@@ -1767,10 +2782,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         businessPhone: String = "",
         businessBio: String = "",
         storeLogoBytes: ByteArray? = null,
-        openListingAfter: Boolean = false
+        openListingAfter: Boolean = false,
+        onComplete: (syncedToCloud: Boolean, errorMessage: String?) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val curr = repository.getCurrentUserDirect() ?: return@launch
+            val curr = repository.getCurrentUserDirect()
+            if (curr == null) {
+                onComplete(false, "Please sign in before creating a Seller Hub profile.")
+                return@launch
+            }
             val existing = repository.getSellerProfileDirect(curr.userId)
             val isFirstCreation = existing == null || !existing.hasActiveStore()
 
@@ -1801,8 +2821,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             // Save strictly in standalone seller_profiles table (local + Supabase), keeping personal UserEntity separate
             repository.saveSellerProfile(profile)
-            repository.syncSellerProfileToSupabase(profile, forceRetry = true)
-            _showCreateSellerProfileDialog.value = false
+            settingsStore.pendingSellerProfileSyncUserId = curr.userId
+
+            val synced = repository.syncSellerProfileToSupabase(profile, forceRetry = true)
+            if (synced) {
+                settingsStore.pendingSellerProfileSyncUserId = null
+            }
+
             refreshSellerDashboard()
             if (isFirstCreation) {
                 if (openListingAfter) {
@@ -1811,6 +2836,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _showSellerDashboard.value = true
                 }
             }
+
+            val errorMsg = if (synced) {
+                null
+            } else {
+                "Saved on this device, but could not sync to Supabase yet. Check your internet connection or seller_profiles table and retry."
+            }
+            onComplete(synced, errorMsg)
         }
     }
 
@@ -1830,6 +2862,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: String) {
         _themeMode.value = mode
         settingsStore.themeMode = mode
+    }
+
+    fun setDynamicColorsEnabled(enabled: Boolean) {
+        _dynamicColorsEnabled.value = enabled
+        settingsStore.dynamicColorsEnabled = enabled
+    }
+
+    fun setFontScaleMode(mode: String) {
+        _fontScaleMode.value = mode
+        settingsStore.fontScaleMode = mode
     }
 
     fun setCurrency(newCurrency: String) {
@@ -1865,14 +2907,107 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.example.util.NotificationHelper.marketAlertsEnabled = enabled
     }
 
+    fun toggleFriendAlerts(enabled: Boolean) {
+        _friendAlerts.value = enabled
+        settingsStore.friendAlerts = enabled
+        com.example.util.NotificationHelper.friendAlertsEnabled = enabled
+    }
+
+    fun toggleSoundAndVibration(enabled: Boolean) {
+        _soundAndVibration.value = enabled
+        settingsStore.soundAndVibration = enabled
+        com.example.util.NotificationHelper.soundAndVibrationEnabled = enabled
+    }
+
+    fun toggleHideNotificationPreviews(enabled: Boolean) {
+        _hideNotificationPreviews.value = enabled
+        settingsStore.hideNotificationPreviews = enabled
+        com.example.util.NotificationHelper.hideNotificationPreviews = enabled
+    }
+
     fun setMediaAutoDownload(option: String) {
         _mediaAutoDownload.value = option
         settingsStore.mediaAutoDownload = option
     }
 
+    fun toggleDataSaverMode(enabled: Boolean) {
+        _dataSaverMode.value = enabled
+        settingsStore.dataSaverMode = enabled
+        if (enabled) {
+            setMediaAutoDownload("Wi-Fi Only")
+            setAutoBackupWifiOnly(true)
+        }
+    }
+
     fun setAutoBackupWifiOnly(enabled: Boolean) {
         _autoBackupWifiOnly.value = enabled
         settingsStore.autoBackupWifiOnly = enabled
+    }
+
+    fun setEnterToSend(enabled: Boolean) {
+        _enterToSend.value = enabled
+        settingsStore.enterToSend = enabled
+    }
+
+    fun setTypingIndicatorsEnabled(enabled: Boolean) {
+        _typingIndicatorsEnabled.value = enabled
+        settingsStore.typingIndicatorsEnabled = enabled
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        _hapticsEnabled.value = enabled
+        settingsStore.hapticsEnabled = enabled
+    }
+
+    fun syncEverythingNow(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        if (_isSyncingAll.value) return
+        viewModelScope.launch {
+            _isSyncingAll.value = true
+            val result = repository.runFullCloudSyncDiagnostic()
+            _isSyncingAll.value = false
+            result.onSuccess { msg ->
+                _backupStatusMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                val msg = "Sync check failed: ${err.message ?: "Offline or unreachable"}"
+                _backupStatusMessage.value = msg
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun resetPreferencesToDefaults() {
+        settingsStore.resetPreferencesToDefaults()
+        syncStateFlowsFromSettingsStore()
+        _backupStatusMessage.value = "All app preferences restored to defaults."
+    }
+
+    private fun syncStateFlowsFromSettingsStore() {
+        _themeMode.value = settingsStore.themeMode
+        _dynamicColorsEnabled.value = settingsStore.dynamicColorsEnabled
+        _fontScaleMode.value = settingsStore.fontScaleMode
+        _currency.value = settingsStore.currency
+        _language.value = settingsStore.language
+        _region.value = settingsStore.region
+        _notificationsEnabled.value = settingsStore.notificationsEnabled
+        _chatAlerts.value = settingsStore.chatAlerts
+        _marketAlerts.value = settingsStore.marketAlerts
+        _friendAlerts.value = settingsStore.friendAlerts
+        _soundAndVibration.value = settingsStore.soundAndVibration
+        _hideNotificationPreviews.value = settingsStore.hideNotificationPreviews
+        _mediaAutoDownload.value = settingsStore.mediaAutoDownload
+        _dataSaverMode.value = settingsStore.dataSaverMode
+        _autoBackupWifiOnly.value = settingsStore.autoBackupWifiOnly
+        _enterToSend.value = settingsStore.enterToSend
+        _typingIndicatorsEnabled.value = settingsStore.typingIndicatorsEnabled
+        _hapticsEnabled.value = settingsStore.hapticsEnabled
+
+        com.example.util.NotificationHelper.isEnabled = _notificationsEnabled.value
+        com.example.util.NotificationHelper.chatAlertsEnabled = _chatAlerts.value
+        com.example.util.NotificationHelper.marketAlertsEnabled = _marketAlerts.value
+        com.example.util.NotificationHelper.friendAlertsEnabled = _friendAlerts.value
+        com.example.util.NotificationHelper.soundAndVibrationEnabled = _soundAndVibration.value
+        com.example.util.NotificationHelper.hideNotificationPreviews = _hideNotificationPreviews.value
     }
 
     fun refreshCacheSize() {
@@ -2045,4 +3180,116 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearBackupStatusMessage() {
         _backupStatusMessage.value = null
     }
+
+    // ==================== YAGA GIFTS ACTIONS ====================
+
+    fun toggleMyGiftsScreen(show: Boolean) {
+        _showMyGiftsScreen.value = show
+        if (show) {
+            refreshGifts()
+        }
+    }
+
+    fun openGiftComposer(
+        product: ProductEntity? = null,
+        recipient: GiftRecipientTarget? = null
+    ) {
+        _giftComposerProduct.value = product
+        _giftComposerRecipient.value = recipient
+        _showGiftComposerDialog.value = true
+    }
+
+    fun closeGiftComposer() {
+        _showGiftComposerDialog.value = false
+        _giftComposerProduct.value = null
+        _giftComposerRecipient.value = null
+    }
+
+    fun openGiftUnwrap(gift: GiftEntity?) {
+        _activeGiftToUnwrap.value = gift
+    }
+
+    fun refreshGifts() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.syncGiftsAndUpdateOrders()
+        }
+    }
+
+    suspend fun loadFriendWishlist(userId: String): List<String> {
+        return repository.fetchFriendWishlist(userId)
+    }
+
+    suspend fun loadContactProfileDetails(
+        participantId: String,
+        phone: String
+    ): YagaRepository.ContactProfileDetails {
+        return repository.fetchContactProfileDetails(participantId, phone)
+    }
+
+    suspend fun sendGift(
+        product: ProductEntity,
+        quantity: Int,
+        recipientId: String,
+        recipientName: String,
+        recipientPhone: String,
+        occasionTag: String,
+        wrapTheme: String,
+        personalNote: String,
+        isSurpriseHidden: Boolean,
+        isSecretAdmirer: Boolean,
+        paymentMethod: String,
+        paymentProviderId: String,
+        payerPhone: String,
+        paymentReference: String,
+        deliveryMethod: String,
+        unlockTimestamp: Long? = null,
+        includeHandwrittenCard: Boolean = false,
+        customCardMessage: String = ""
+    ): Result<GiftEntity> {
+        return repository.sendGift(
+            product = product,
+            quantity = quantity,
+            recipientId = recipientId,
+            recipientName = recipientName,
+            recipientPhone = recipientPhone,
+            occasionTag = occasionTag,
+            wrapTheme = wrapTheme,
+            personalNote = personalNote,
+            isSurpriseHidden = isSurpriseHidden,
+            isSecretAdmirer = isSecretAdmirer,
+            paymentMethod = paymentMethod,
+            paymentProviderId = paymentProviderId,
+            payerPhone = payerPhone,
+            paymentReference = paymentReference,
+            deliveryMethod = deliveryMethod,
+            unlockTimestamp = unlockTimestamp,
+            includeHandwrittenCard = includeHandwrittenCard,
+            customCardMessage = customCardMessage
+        )
+    }
+
+    suspend fun acceptAndUnwrapGift(
+        giftId: String,
+        deliveryMethod: String,
+        deliveryAddress: String,
+        recipientPhone: String,
+        variantPreference: String = ""
+    ): Result<GiftEntity> {
+        return repository.acceptAndUnwrapGift(
+            giftId = giftId,
+            deliveryMethod = deliveryMethod,
+            deliveryAddress = deliveryAddress,
+            recipientPhone = recipientPhone,
+            variantPreference = variantPreference
+        )
+    }
+
+    suspend fun declineGift(giftId: String, reason: String = ""): Result<GiftEntity> {
+        return repository.declineGift(giftId, reason)
+    }
+
+    suspend fun sendGiftThankYou(giftId: String, note: String): Result<GiftEntity> {
+        return repository.sendGiftThankYou(giftId, note)
+    }
 }
+

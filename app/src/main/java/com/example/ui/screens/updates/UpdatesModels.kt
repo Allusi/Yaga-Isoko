@@ -49,7 +49,8 @@ data class MarketChannel(
     val avatarInitial: String,
     val avatarColorHex: Long,
     val isVerified: Boolean = true,
-    val isOwnedByMe: Boolean = false
+    val isOwnedByMe: Boolean = false,
+    val ownerId: String = ""
 ) {
     val avatarBg: Color get() = Color(avatarColorHex)
 }

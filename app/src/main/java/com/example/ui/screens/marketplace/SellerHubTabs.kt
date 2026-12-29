@@ -327,9 +327,13 @@ private fun ModernOrderCard(
         }
     }
     val isExpress = order.deliveryAddress.contains("Express", ignoreCase = true)
+    val isGiftOrder = order.notes.contains("[GIFT:") || order.paymentMethod.contains("Gift", ignoreCase = true)
+    val isAwaitingGiftAddress = isGiftOrder && order.deliveryAddress.contains("Awaiting recipient", ignoreCase = true)
     val isPrepaid = order.paymentMethod.contains("Lumicash", ignoreCase = true) ||
         order.paymentMethod.contains("Ecocash", ignoreCase = true) ||
-        order.paymentMethod.contains("BCB", ignoreCase = true)
+        order.paymentMethod.contains("BCB", ignoreCase = true) ||
+        order.paymentMethod.contains("Prepaid", ignoreCase = true) ||
+        order.paymentMethod.contains("Card", ignoreCase = true)
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -362,6 +366,20 @@ private fun ModernOrderCard(
                             fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        if (isGiftOrder) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = GoldAccent
+                            ) {
+                                Text(
+                                    text = "GIFT",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.Black,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         if (isExpress) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
@@ -591,6 +609,30 @@ private fun ModernOrderCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            if (isAwaitingGiftAddress && order.status == "PENDING") {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFFEF3C7),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.LockClock, contentDescription = null, tint = Color(0xFF92400E), modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Waiting for gift recipient to unwrap & enter private delivery address before dispatch.",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF92400E)
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -611,6 +653,7 @@ private fun ModernOrderCard(
 
                         Button(
                             onClick = { onUpdateStatus(order.orderId, "CONFIRMED") },
+                            enabled = !isAwaitingGiftAddress,
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -620,7 +663,11 @@ private fun ModernOrderCard(
                         ) {
                             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Confirm Order", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (isAwaitingGiftAddress) "Awaiting Unwrap" else "Confirm Order",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                     "CONFIRMED" -> {

@@ -24,12 +24,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.FriendRequestEntity
 import com.example.ui.components.UserAvatar
@@ -529,7 +531,6 @@ fun ChatListScreen(
                         val emptyTitle = "No chats found"
                         val emptySub = if (searchQuery.isNotBlank()) "Try searching for a different contact"
                             else "No conversations match the '${selectedFilter.label}' filter"
-                        
 
                         Icon(emptyIcon, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(64.dp))
                         Spacer(modifier = Modifier.height(16.dp))
@@ -576,9 +577,20 @@ fun ChatListScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (conv.isGroup) {
-                            Surface(shape = CircleShape, color = EmeraldContainer, modifier = Modifier.size(44.dp)) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.Groups, contentDescription = null, tint = EmeraldDark)
+                            if (conv.groupAvatar.isNotBlank()) {
+                                AsyncImage(
+                                    model = conv.groupAvatar,
+                                    contentDescription = displayName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                Surface(shape = CircleShape, color = EmeraldContainer, modifier = Modifier.size(44.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Groups, contentDescription = null, tint = EmeraldDark)
+                                    }
                                 }
                             }
                         } else {
@@ -847,13 +859,26 @@ fun ConversationRow(
         // Avatar with online status / group badge / shop badge overlay
         Box(contentAlignment = Alignment.BottomEnd) {
             if (conversation.isGroup) {
-                Surface(
-                    shape = CircleShape,
-                    color = EmeraldContainer,
-                    modifier = Modifier.size(52.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Groups, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(28.dp))
+                if (conversation.groupAvatar.isNotBlank()) {
+                    AsyncImage(
+                        model = conversation.groupAvatar,
+                        contentDescription = displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .border(1.5.dp, EmeraldPrimary.copy(alpha = 0.45f), CircleShape)
+                            .testTag("chat_avatar_${conversation.conversationId}")
+                    )
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = EmeraldContainer,
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Groups, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(28.dp))
+                        }
                     }
                 }
             } else {

@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -40,37 +41,66 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.example.data.local.entity.ProductEntity
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.YagaAiCatalogStats
 import com.example.ui.viewmodel.YagaAiMessage
+import com.example.ui.viewmodel.YagaAiSearchScope
+import com.example.ui.viewmodel.YagaAiShopResult
 import com.example.ui.viewmodel.YagaAiUiState
 import com.example.ui.viewmodel.YagaAiViewModel
 
 private data class AiStarterPrompt(
     val title: String,
     val subtitle: String,
-    val prompt: String
+    val prompt: String,
+    val icon: ImageVector,
+    val scope: YagaAiSearchScope = YagaAiSearchScope.ALL,
+    val runInstant: Boolean = false
 )
 
 private val YAGA_AI_STARTER_PROMPTS = listOf(
     AiStarterPrompt(
+        title = "Search Products",
+        subtitle = "Phones, fashion, electronics & prices",
+        prompt = "Show top available products on Isoko",
+        icon = Icons.Default.ShoppingBag,
+        scope = YagaAiSearchScope.PRODUCTS,
+        runInstant = true
+    ),
+    AiStarterPrompt(
+        title = "Explore Shops",
+        subtitle = "Verified storefronts & seller catalogs",
+        prompt = "Show verified shops and stores on Isoko",
+        icon = Icons.Default.Storefront,
+        scope = YagaAiSearchScope.SHOPS,
+        runInstant = true
+    ),
+    AiStarterPrompt(
+        title = "Find Services",
+        subtitle = "Repairs, delivery, salon & pros",
+        prompt = "Find available local services on Isoko",
+        icon = Icons.Default.HomeRepairService,
+        scope = YagaAiSearchScope.SERVICES,
+        runInstant = true
+    ),
+    AiStarterPrompt(
         title = "Translate message",
         subtitle = "Kirundi • French • English",
-        prompt = "Translate this message cleanly into Kirundi and French: \"Hello! Is this item still available today?\""
+        prompt = "Translate this message cleanly into Kirundi and French: \"Hello! Is this item still available today?\"",
+        icon = Icons.Default.Translate
     ),
     AiStarterPrompt(
         title = "Write Isoko listing",
         subtitle = "Boost marketplace sales",
-        prompt = "Help me write a clear, trustworthy Isoko marketplace listing with a title, short description, and suggested BIF pricing tips."
+        prompt = "Help me write a clear, trustworthy Isoko marketplace listing with a title, short description, and suggested BIF pricing tips.",
+        icon = Icons.Default.EditNote
     ),
     AiStarterPrompt(
         title = "Negotiate a price",
         subtitle = "Polite buyer offer",
-        prompt = "Draft a polite message to negotiate a discount on a marketplace product in Bujumbura."
-    ),
-    AiStarterPrompt(
-        title = "Smart reply",
-        subtitle = "Fast & friendly response",
-        prompt = "Draft a warm, concise message confirming we can meet at 3 PM for pickup."
+        prompt = "Draft a polite message to negotiate a discount on a marketplace product in Bujumbura.",
+        icon = Icons.Default.Handshake
     )
 )
 
@@ -78,24 +108,54 @@ private val YAGA_AI_STARTER_PROMPTS = listOf(
 @Composable
 fun YagaAiScreen(
     onBack: () -> Unit,
+    preferredCurrency: String = "BIF",
+    initialScope: YagaAiSearchScope = YagaAiSearchScope.ALL,
+    initialQuery: String? = null,
+    onConsumeInitialQuery: () -> Unit = {},
+    onOpenProduct: (ProductEntity) -> Unit = {},
+    onAddToCart: (ProductEntity) -> Unit = {},
+    onChatWithSeller: (ProductEntity) -> Unit = {},
+    onChatWithShop: (YagaAiShopResult) -> Unit = {},
+    onBrowseMarketplaceCategory: (String) -> Unit = {},
     aiViewModel: YagaAiViewModel = viewModel()
 ) {
     BackHandler { onBack() }
 
     val messages by aiViewModel.messages.collectAsStateWithLifecycle()
     val uiState by aiViewModel.uiState.collectAsStateWithLifecycle()
+    val searchScope by aiViewModel.searchScope.collectAsStateWithLifecycle()
+    val catalogProducts by aiViewModel.catalogProducts.collectAsStateWithLifecycle()
+    val catalogShops by aiViewModel.catalogShops.collectAsStateWithLifecycle()
+    val catalogServices by aiViewModel.catalogServices.collectAsStateWithLifecycle()
+    val catalogStats by aiViewModel.catalogStats.collectAsStateWithLifecycle()
+    val isRefreshingCatalog by aiViewModel.isRefreshingCatalog.collectAsStateWithLifecycle()
+
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val listState = rememberLazyListState()
 
     var inputText by remember { mutableStateOf("") }
+    var catalogSearchText by remember { mutableStateOf("") }
+    var showCatalogSearchBar by remember { mutableStateOf(true) }
     var attachedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedShopSheet by remember { mutableStateOf<YagaAiShopResult?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             attachedImageUri = uri
+        }
+    }
+
+    LaunchedEffect(initialScope, initialQuery) {
+        aiViewModel.setSearchScope(initialScope)
+        if (!initialQuery.isNullOrBlank()) {
+            catalogSearchText = initialQuery
+            aiViewModel.runInstantCatalogSearch(initialQuery, initialScope)
+            onConsumeInitialQuery()
+        } else if (initialScope != YagaAiSearchScope.ALL && messages.isEmpty()) {
+            aiViewModel.runInstantCatalogSearch("", initialScope)
         }
     }
 
@@ -163,7 +223,7 @@ fun YagaAiScreen(
                                     color = EmeraldContainer
                                 ) {
                                     Text(
-                                        text = "Assistant",
+                                        text = "Isoko Inbox",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = EmeraldDark,
@@ -173,11 +233,11 @@ fun YagaAiScreen(
                             }
                             Text(
                                 text = when (uiState) {
-                                    is YagaAiUiState.Loading -> "Thinking..."
+                                    is YagaAiUiState.Loading -> "Searching catalog & thinking..."
                                     is YagaAiUiState.Streaming -> "Replying..."
-                                    else -> "Chats, translations & Isoko help"
+                                    else -> "${catalogStats.productCount} items • ${catalogStats.shopCount} shops • ${catalogStats.serviceCount} services"
                                 },
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -198,12 +258,45 @@ fun YagaAiScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showCatalogSearchBar = !showCatalogSearchBar },
+                        modifier = Modifier.testTag("yaga_ai_toggle_search_button")
+                    ) {
+                        Icon(
+                            imageVector = if (showCatalogSearchBar) Icons.Default.SearchOff else Icons.Default.Search,
+                            contentDescription = "Toggle catalog search bar",
+                            tint = EmeraldPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            aiViewModel.refreshCatalog(syncRemote = true)
+                            Toast.makeText(context, "Syncing live Isoko catalog...", Toast.LENGTH_SHORT).show()
+                        },
+                        enabled = !isRefreshingCatalog,
+                        modifier = Modifier.testTag("yaga_ai_sync_catalog_button")
+                    ) {
+                        if (isRefreshingCatalog) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = EmeraldPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = "Sync catalog",
+                                tint = EmeraldPrimary
+                            )
+                        }
+                    }
                     if (messages.isNotEmpty() || uiState is YagaAiUiState.Error) {
                         IconButton(
                             onClick = {
                                 aiViewModel.clearConversation()
                                 attachedImageUri = null
                                 inputText = ""
+                                catalogSearchText = ""
                             },
                             modifier = Modifier.testTag("yaga_ai_clear_button")
                         ) {
@@ -305,9 +398,16 @@ fun YagaAiScreen(
                             onValueChange = { inputText = it },
                             placeholder = {
                                 Text(
-                                    text = "Ask Yaga AI anything...",
+                                    text = when (searchScope) {
+                                        YagaAiSearchScope.PRODUCTS -> "Ask about products, prices, stock..."
+                                        YagaAiSearchScope.SHOPS -> "Ask about verified shops or sellers..."
+                                        YagaAiSearchScope.SERVICES -> "Ask about repairs, delivery, services..."
+                                        YagaAiSearchScope.ALL -> "Ask Yaga AI or search Isoko..."
+                                    },
                                     fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             maxLines = 4,
@@ -369,145 +469,320 @@ fun YagaAiScreen(
             }
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(backgroundBrush)
                 .padding(innerPadding)
         ) {
-            if (messages.isEmpty() && !isGenerating && uiState !is YagaAiUiState.Error) {
-                YagaAiWelcomeContent(
-                    onPromptSelect = { starterPrompt ->
-                        aiViewModel.sendMessage(starterPrompt)
+            YagaAiScopeFilterStrip(
+                selectedScope = searchScope,
+                catalogStats = catalogStats,
+                onSelectScope = { scope ->
+                    aiViewModel.setSearchScope(scope)
+                }
+            )
+
+            AnimatedVisibility(visible = showCatalogSearchBar) {
+                YagaAiCatalogSearchBar(
+                    query = catalogSearchText,
+                    onQueryChange = { catalogSearchText = it },
+                    selectedScope = searchScope,
+                    isRefreshingCatalog = isRefreshingCatalog,
+                    isGenerating = isGenerating,
+                    onInstantSearch = {
+                        aiViewModel.runInstantCatalogSearch(catalogSearchText, searchScope)
+                    },
+                    onAskAiSearch = {
+                        val queryToAsk = catalogSearchText.ifBlank {
+                            "Recommend the best ${searchScope.label.lowercase()} currently on Yaga Isoko"
+                        }
+                        aiViewModel.sendMessage(queryToAsk, scopeOverride = searchScope)
+                    },
+                    onQuickChipClick = { chipQuery, chipScope ->
+                        catalogSearchText = chipQuery
+                        aiViewModel.runInstantCatalogSearch(chipQuery, chipScope)
                     }
                 )
-            } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(messages, key = { it.id }) { msg ->
-                        YagaAiMessageBubble(
-                            message = msg,
-                            onCopy = {
-                                clipboardManager.setText(AnnotatedString(msg.text))
-                                Toast.makeText(context, "Copied response", Toast.LENGTH_SHORT).show()
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (messages.isEmpty() && !isGenerating && uiState !is YagaAiUiState.Error) {
+                    YagaAiWelcomeContent(
+                        catalogProducts = catalogProducts,
+                        catalogShops = catalogShops,
+                        catalogServices = catalogServices,
+                        catalogStats = catalogStats,
+                        preferredCurrency = preferredCurrency,
+                        onPromptSelect = { starter ->
+                            if (starter.runInstant) {
+                                aiViewModel.runInstantCatalogSearch("", starter.scope)
+                            } else {
+                                aiViewModel.sendMessage(starter.prompt, scopeOverride = starter.scope)
                             }
-                        )
-                    }
-
-                    if (uiState is YagaAiUiState.Loading) {
-                        item(key = "yaga_ai_loading") {
-                            YagaAiStreamingBubble(text = "Thinking...", isLoadingOnly = true)
-                        }
-                    } else if (uiState is YagaAiUiState.Streaming) {
-                        val partial = (uiState as YagaAiUiState.Streaming).partialText
-                        item(key = "yaga_ai_streaming") {
-                            YagaAiStreamingBubble(text = partial, isLoadingOnly = false)
-                        }
-                    }
-
-                    if (uiState is YagaAiUiState.Error) {
-                        val errorMsg = (uiState as YagaAiUiState.Error).message
-                        item(key = "yaga_ai_error") {
-                            YagaAiErrorBanner(
-                                message = errorMsg,
-                                onRetry = { aiViewModel.retryLastPrompt() }
+                        },
+                        onBrowseScope = { scope ->
+                            aiViewModel.runInstantCatalogSearch("", scope)
+                        },
+                        onOpenProduct = onOpenProduct,
+                        onAddToCart = { product ->
+                            onAddToCart(product)
+                            Toast.makeText(context, "Added ${product.title} to cart", Toast.LENGTH_SHORT).show()
+                        },
+                        onBrowseShop = { shop -> selectedShopSheet = shop },
+                        onChatWithShop = onChatWithShop,
+                        onChatWithSeller = onChatWithSeller,
+                        onBrowseMarketplaceCategory = onBrowseMarketplaceCategory
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(messages, key = { it.id }) { msg ->
+                            YagaAiMessageBubble(
+                                message = msg,
+                                preferredCurrency = preferredCurrency,
+                                onCopy = {
+                                    clipboardManager.setText(AnnotatedString(msg.text))
+                                    Toast.makeText(context, "Copied response", Toast.LENGTH_SHORT).show()
+                                },
+                                onOpenProduct = onOpenProduct,
+                                onAddToCart = { product ->
+                                    onAddToCart(product)
+                                    Toast.makeText(context, "Added ${product.title} to cart", Toast.LENGTH_SHORT).show()
+                                },
+                                onChatWithSeller = onChatWithSeller,
+                                onBrowseShop = { shop -> selectedShopSheet = shop },
+                                onChatWithShop = onChatWithShop,
+                                onFollowUpPrompt = { followUp ->
+                                    aiViewModel.sendMessage(followUp, scopeOverride = msg.searchScope)
+                                }
                             )
+                        }
+
+                        if (uiState is YagaAiUiState.Loading) {
+                            item(key = "yaga_ai_loading") {
+                                YagaAiStreamingBubble(text = "Searching catalog & thinking...", isLoadingOnly = true)
+                            }
+                        } else if (uiState is YagaAiUiState.Streaming) {
+                            val partial = (uiState as YagaAiUiState.Streaming).partialText
+                            item(key = "yaga_ai_streaming") {
+                                YagaAiStreamingBubble(text = partial, isLoadingOnly = false)
+                            }
+                        }
+
+                        if (uiState is YagaAiUiState.Error) {
+                            val errorMsg = (uiState as YagaAiUiState.Error).message
+                            item(key = "yaga_ai_error") {
+                                YagaAiErrorBanner(
+                                    message = errorMsg,
+                                    onRetry = { aiViewModel.retryLastPrompt() }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+
+    selectedShopSheet?.let { shop ->
+        YagaAiShopStorefrontSheet(
+            shop = shop,
+            preferredCurrency = preferredCurrency,
+            onDismiss = { selectedShopSheet = null },
+            onChatWithShop = { targetShop ->
+                selectedShopSheet = null
+                onChatWithShop(targetShop)
+            },
+            onOpenProduct = { product ->
+                selectedShopSheet = null
+                onOpenProduct(product)
+            },
+            onAddToCart = { product ->
+                onAddToCart(product)
+                Toast.makeText(context, "Added ${product.title} to cart", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 }
 
 @Composable
 private fun YagaAiWelcomeContent(
-    onPromptSelect: (String) -> Unit
+    catalogProducts: List<ProductEntity>,
+    catalogShops: List<YagaAiShopResult>,
+    catalogServices: List<ProductEntity>,
+    catalogStats: YagaAiCatalogStats,
+    preferredCurrency: String,
+    onPromptSelect: (AiStarterPrompt) -> Unit,
+    onBrowseScope: (YagaAiSearchScope) -> Unit,
+    onOpenProduct: (ProductEntity) -> Unit,
+    onAddToCart: (ProductEntity) -> Unit,
+    onBrowseShop: (YagaAiShopResult) -> Unit,
+    onChatWithShop: (YagaAiShopResult) -> Unit,
+    onChatWithSeller: (ProductEntity) -> Unit,
+    onBrowseMarketplaceCategory: (String) -> Unit
 ) {
     LazyColumn(
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Spacer(modifier = Modifier.height(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(EmeraldPrimary, EmeraldDark, GoldAccent)
-                        )
-                    ),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.2f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Default.AutoAwesome,
-                    contentDescription = "Yaga AI Emblem",
-                    tint = Color.White,
-                    modifier = Modifier.size(34.dp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(EmeraldPrimary, EmeraldDark, GoldAccent)
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Yaga AI Emblem",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Yaga AI Discovery & Assistant",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Search live products, verified shops, and local services, compare prices, or translate chats in Kirundi, French & English.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        AssistChip(
+                            onClick = { onBrowseScope(YagaAiSearchScope.PRODUCTS) },
+                            label = { Text("${catalogStats.productCount} Products", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        AssistChip(
+                            onClick = { onBrowseScope(YagaAiSearchScope.SHOPS) },
+                            label = { Text("${catalogStats.shopCount} Shops", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        AssistChip(
+                            onClick = { onBrowseScope(YagaAiSearchScope.SERVICES) },
+                            label = { Text("${catalogStats.serviceCount} Services", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (catalogShops.isNotEmpty() || catalogProducts.isNotEmpty() || catalogServices.isNotEmpty()) {
+            item {
+                YagaAiFeaturedCatalogPreview(
+                    featuredProducts = catalogProducts,
+                    featuredShops = catalogShops,
+                    featuredServices = catalogServices,
+                    preferredCurrency = preferredCurrency,
+                    onBrowseAll = onBrowseScope,
+                    onOpenProduct = onOpenProduct,
+                    onAddToCart = onAddToCart,
+                    onBrowseShop = onBrowseShop,
+                    onChatWithShop = onChatWithShop,
+                    onChatWithSeller = onChatWithSeller
                 )
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Welcome to Yaga AI",
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 22.sp,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Ask questions, translate between Kirundi, French, and English, analyze photos, or get Isoko marketplace tips.",
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 20.sp,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+        } else {
+            item {
+                OutlinedButton(
+                    onClick = { onBrowseMarketplaceCategory("All") },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Default.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Open Isoko Marketplace", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start
+            ) {
+                Text(
+                    text = "Quick Actions",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
 
         items(YAGA_AI_STARTER_PROMPTS) { item ->
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
+                tonalElevation = 1.dp,
                 border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.16f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
-                    .clickable { onPromptSelect(item.prompt) }
+                    .clickable { onPromptSelect(item) }
                     .testTag("yaga_ai_starter_${item.title.lowercase().replace(" ", "_")}")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(EmeraldContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.AutoAwesome,
+                            imageVector = item.icon,
                             contentDescription = null,
                             tint = EmeraldDark,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = item.title,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontSize = 14.5.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
@@ -531,8 +806,19 @@ private fun YagaAiWelcomeContent(
 @Composable
 private fun YagaAiMessageBubble(
     message: YagaAiMessage,
-    onCopy: () -> Unit
+    preferredCurrency: String,
+    onCopy: () -> Unit,
+    onOpenProduct: (ProductEntity) -> Unit,
+    onAddToCart: (ProductEntity) -> Unit,
+    onChatWithSeller: (ProductEntity) -> Unit,
+    onBrowseShop: (YagaAiShopResult) -> Unit,
+    onChatWithShop: (YagaAiShopResult) -> Unit,
+    onFollowUpPrompt: (String) -> Unit
 ) {
+    val hasMatchedCards = message.matchedProducts.isNotEmpty() ||
+        message.matchedShops.isNotEmpty() ||
+        message.matchedServices.isNotEmpty()
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
@@ -571,7 +857,9 @@ private fun YagaAiMessageBubble(
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp,
                 border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.18f)),
-                modifier = Modifier.widthIn(max = 330.dp)
+                modifier = Modifier
+                    .fillMaxWidth(if (hasMatchedCards) 0.98f else 0.92f)
+                    .widthIn(max = 560.dp)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Row(
@@ -584,17 +872,31 @@ private fun YagaAiMessageBubble(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.AutoAwesome,
+                                imageVector = if (message.isInstantSearchResult) Icons.Default.Bolt else Icons.Default.AutoAwesome,
                                 contentDescription = null,
                                 tint = EmeraldPrimary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = "Yaga AI",
+                                text = if (message.isInstantSearchResult) "Yaga AI • Instant Search" else "Yaga AI",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = EmeraldDark
                             )
+                            if (message.searchScope != YagaAiSearchScope.ALL) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = EmeraldContainer
+                                ) {
+                                    Text(
+                                        text = message.searchScope.label,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldDark,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
                         }
                         IconButton(
                             onClick = onCopy,
@@ -608,15 +910,31 @@ private fun YagaAiMessageBubble(
                             )
                         }
                     }
+
                     Spacer(modifier = Modifier.height(4.dp))
+
                     SelectionContainer {
                         Text(
-                            text = message.text,
+                            text = formatAiRichText(message.text),
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 14.5.sp,
-                            lineHeight = 21.sp
+                            fontSize = 14.sp,
+                            lineHeight = 20.5.sp
                         )
                     }
+
+                    if (hasMatchedCards || message.followUpPrompts.isNotEmpty()) {
+                        YagaAiMatchedResultsSection(
+                            message = message,
+                            preferredCurrency = preferredCurrency,
+                            onOpenProduct = onOpenProduct,
+                            onAddToCart = onAddToCart,
+                            onChatWithSeller = onChatWithSeller,
+                            onBrowseShop = onBrowseShop,
+                            onChatWithShop = onChatWithShop,
+                            onFollowUpPrompt = onFollowUpPrompt
+                        )
+                    }
+
                     if (!message.tokenUsage.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -658,7 +976,7 @@ private fun YagaAiStreamingBubble(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = if (isLoadingOnly) "Yaga AI is thinking..." else "Yaga AI",
+                        text = if (isLoadingOnly) "Yaga AI is searching & thinking..." else "Yaga AI",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = EmeraldDark
@@ -667,10 +985,10 @@ private fun YagaAiStreamingBubble(
                 if (!isLoadingOnly && text.isNotBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = text,
+                        text = formatAiRichText(text),
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 14.5.sp,
-                        lineHeight = 21.sp
+                        fontSize = 14.sp,
+                        lineHeight = 20.5.sp
                     )
                 }
             }

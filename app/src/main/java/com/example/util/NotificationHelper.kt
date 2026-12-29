@@ -39,6 +39,9 @@ object NotificationHelper {
     var isEnabled: Boolean = true
     var chatAlertsEnabled: Boolean = true
     var marketAlertsEnabled: Boolean = true
+    var friendAlertsEnabled: Boolean = true
+    var soundAndVibrationEnabled: Boolean = true
+    var hideNotificationPreviews: Boolean = false
 
     fun init(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -100,14 +103,15 @@ object NotificationHelper {
     }
 
     fun sendTestNotification(context: Context): Boolean {
-        if (!hasNotificationPermission(context)) return false
+        if (!isEnabled || !hasNotificationPermission(context)) return false
 
+        val previewNote = if (hideNotificationPreviews) "Private preview mode active" else "Notifications, alerts & system permissions are active!"
         showNotification(
             context = context,
             channelId = CHANNEL_TEST,
             notificationId = (System.currentTimeMillis() % 10000).toInt(),
-            title = "🔔 Yaga Isoko Notification Test",
-            content = "Notifications & system permissions are fully integrated and active!",
+            title = "Yaga Isoko Notification Test",
+            content = previewNote,
             targetScreen = "CHAT"
         )
         return true
@@ -163,13 +167,17 @@ object NotificationHelper {
             .setAllowGeneratedReplies(true)
             .build()
 
+        val safeContentText = if (hideNotificationPreviews) "New message received (preview hidden)" else text
         val builder = NotificationCompat.Builder(context, CHANNEL_CHATS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(senderName)
-            .setContentText(text)
+            .setContentTitle(if (hideNotificationPreviews) "Yaga Chat" else senderName)
+            .setContentText(safeContentText)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSilent(!soundAndVibrationEnabled)
             .setContentIntent(pendingIntent)
-            .addAction(replyAction)
+            .apply {
+                if (!hideNotificationPreviews) addAction(replyAction)
+            }
             .setAutoCancel(true)
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -289,10 +297,11 @@ object NotificationHelper {
 
             val builder = NotificationCompat.Builder(context, CHANNEL_ORDERS)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle(title)
-                .setContentText(content)
+                .setContentTitle(if (hideNotificationPreviews) "Isoko Marketplace" else title)
+                .setContentText(if (hideNotificationPreviews) "New product listing available" else content)
                 .setSubText(shopNameText)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setSilent(!soundAndVibrationEnabled)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
 
@@ -359,10 +368,11 @@ object NotificationHelper {
 
             val builder = NotificationCompat.Builder(context, CHANNEL_ORDERS)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle(title)
-                .setContentText(text)
+                .setContentTitle(if (hideNotificationPreviews) "Isoko Order Update" else title)
+                .setContentText(if (hideNotificationPreviews) "Tap to view order details" else text)
                 .setSubText(shopText)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setSilent(!soundAndVibrationEnabled)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
 
@@ -390,13 +400,31 @@ object NotificationHelper {
         title: String,
         text: String
     ) {
+        if (!friendAlertsEnabled) return
         showNotification(
             context = context,
             channelId = CHANNEL_FRIENDS,
             notificationId = requestId.hashCode(),
-            title = title,
-            content = text,
+            title = if (hideNotificationPreviews) "Yaga Friends" else title,
+            content = if (hideNotificationPreviews) "New friend request activity" else text,
             targetScreen = "FRIENDS"
+        )
+    }
+
+    fun showGiftNotification(
+        context: Context,
+        giftId: String,
+        title: String,
+        text: String
+    ) {
+        if (!isEnabled || !marketAlertsEnabled || !hasNotificationPermission(context)) return
+        showNotification(
+            context = context,
+            channelId = CHANNEL_ORDERS,
+            notificationId = ("gift_$giftId").hashCode(),
+            title = if (hideNotificationPreviews) "Yaga Surprise Gift" else title,
+            content = if (hideNotificationPreviews) "Someone sent you a surprise gift! Tap to open." else text,
+            targetScreen = "GIFTS"
         )
     }
 
@@ -430,6 +458,7 @@ object NotificationHelper {
                 .setContentText("Only $currentStock left in stock for '$productTitle'")
                 .setSubText("Inventory Alert")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setSilent(!soundAndVibrationEnabled)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
 
@@ -490,6 +519,7 @@ object NotificationHelper {
                 .setContentText(text)
                 .setSubText("Offer & Bids")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setSilent(!soundAndVibrationEnabled)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
 
@@ -530,6 +560,7 @@ object NotificationHelper {
         if (!isEnabled) return
         if (channelId == CHANNEL_CHATS && !chatAlertsEnabled) return
         if (channelId == CHANNEL_ORDERS && !marketAlertsEnabled) return
+        if (channelId == CHANNEL_FRIENDS && !friendAlertsEnabled) return
         if (!hasNotificationPermission(context)) return
 
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -548,6 +579,7 @@ object NotificationHelper {
             .setContentTitle(title)
             .setContentText(content)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSilent(!soundAndVibrationEnabled)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
 

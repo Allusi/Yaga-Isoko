@@ -83,10 +83,10 @@ object SupabaseConfig {
         authPrefs()?.edit()?.clear()?.apply()
     }
 
-    fun isAccessTokenExpiredOrExpiringSoon(skewSeconds: Long = 60L): Boolean {
-        val token = accessToken?.takeIf { it.isNotBlank() } ?: return true
+    private fun decodeAccessTokenPayload(): org.json.JSONObject? {
+        val token = accessToken?.takeIf { it.isNotBlank() } ?: return null
         val parts = token.split(".")
-        if (parts.size < 2) return false
+        if (parts.size < 2) return null
         return try {
             val payloadBytes = try {
                 android.util.Base64.decode(
@@ -96,14 +96,24 @@ object SupabaseConfig {
             } catch (_: Throwable) {
                 java.util.Base64.getUrlDecoder().decode(parts[1])
             }
-            val json = org.json.JSONObject(String(payloadBytes, Charsets.UTF_8))
-            val expSeconds = json.optLong("exp", 0L)
-            if (expSeconds <= 0L) return false
-            val nowSeconds = currentServerTimeMillis() / 1000L
-            (nowSeconds + skewSeconds) >= expSeconds
+            org.json.JSONObject(String(payloadBytes, Charsets.UTF_8))
         } catch (_: Throwable) {
-            false
+            null
         }
+    }
+
+    fun getCurrentAuthUserId(): String? {
+        val sub = decodeAccessTokenPayload()?.optString("sub", "")?.trim()
+        return sub?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+    }
+
+    fun isAccessTokenExpiredOrExpiringSoon(skewSeconds: Long = 60L): Boolean {
+        val token = accessToken?.takeIf { it.isNotBlank() } ?: return true
+        val json = decodeAccessTokenPayload() ?: return false
+        val expSeconds = json.optLong("exp", 0L)
+        if (expSeconds <= 0L) return false
+        val nowSeconds = currentServerTimeMillis() / 1000L
+        return (nowSeconds + skewSeconds) >= expSeconds
     }
 
     private val serverClockOffsetMs = AtomicLong(0L)
@@ -168,13 +178,18 @@ object SupabaseConfig {
                     }
 
                     override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                        if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        val hasValidatedInternet =
+                            networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                                networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        if (hasValidatedInternet) {
                             val wasUnreachable = !_isCloudReachable.value || getRemainingBackoffMs() > 0L
                             resetBackoff()
                             _isCloudReachable.value = true
                             if (wasUnreachable) {
                                 onNetworkAvailableCallback?.invoke()
                             }
+                        } else {
+                            _isCloudReachable.value = false
                         }
                     }
 
@@ -182,6 +197,10 @@ object SupabaseConfig {
                         if (!isNetworkAvailable()) {
                             _isCloudReachable.value = false
                         }
+                    }
+
+                    override fun onUnavailable() {
+                        _isCloudReachable.value = false
                     }
                 })
             } catch (_: Throwable) {
@@ -220,7 +239,8 @@ object SupabaseConfig {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         } catch (_: Throwable) {
             true
         }

@@ -67,6 +67,7 @@ fun ProductDetailScreen(
         notes: String
     ) -> Result<String>)? = null,
     onChatSeller: () -> Unit = {},
+    onSendAsGift: (() -> Unit)? = null,
     onOpenMyOrders: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onBack: () -> Unit,
@@ -527,6 +528,54 @@ fun ProductDetailScreen(
                             }
                         }
                     }
+                }
+
+                if (onSendAsGift != null && !isOutOfStock) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = GoldAccent.copy(alpha = 0.14f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSendAsGift() }
+                            .testTag("detail_send_gift_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = GoldAccent,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.CardGiftcard, contentDescription = "Send Gift", tint = Color.Black, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Send as a Surprise Gift", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                                Text(
+                                    text = "Prepay now — your friend enters their private address on unwrap",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF92400E))
+                        }
+                    }
+                    Text(
+                        text = if (isLiked) "⭐ Saved in your Gift Wishlist for friends to view" else "💡 Tip: Tap the heart icon above to add this to your Gift Wishlist for friends!",
+                        fontSize = 11.5.sp,
+                        color = if (isLiked) EmeraldPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (isLiked) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))

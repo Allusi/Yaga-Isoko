@@ -280,6 +280,7 @@ private fun FullScreenVideoPlayer(
 ) {
     val context = LocalContext.current
     var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isMuted by remember { mutableStateOf(false) }
@@ -323,9 +324,22 @@ private fun FullScreenVideoPlayer(
         AndroidView(
             factory = { ctx ->
                 VideoView(ctx).apply {
-                    val uri = Uri.parse(videoUrl)
+                    val uri = if (videoUrl.startsWith("/")) {
+                        Uri.fromFile(java.io.File(videoUrl))
+                    } else {
+                        Uri.parse(videoUrl)
+                    }
                     setVideoURI(uri)
+                    setOnInfoListener { _, what, _ ->
+                        when (what) {
+                            MediaPlayer.MEDIA_INFO_BUFFERING_START -> isBuffering = true
+                            MediaPlayer.MEDIA_INFO_BUFFERING_END,
+                            MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> isBuffering = false
+                        }
+                        false
+                    }
                     setOnPreparedListener { mp ->
+                        isBuffering = false
                         mediaPlayerInstance = mp
                         durationMs = mp.duration.toLong()
                         if (isMuted) {
@@ -337,10 +351,12 @@ private fun FullScreenVideoPlayer(
                         isPlaying = true
                     }
                     setOnCompletionListener {
+                        isBuffering = false
                         isPlaying = false
                         currentPositionMs = durationMs
                     }
                     setOnErrorListener { _, _, _ ->
+                        isBuffering = false
                         Toast.makeText(ctx, "Unable to play video", Toast.LENGTH_SHORT).show()
                         true
                     }
@@ -354,6 +370,14 @@ private fun FullScreenVideoPlayer(
                 .fillMaxSize()
                 .testTag("fullscreen_video_content")
         )
+
+        if (isBuffering) {
+            CircularProgressIndicator(
+                color = Color(0xFF10B981),
+                strokeWidth = 3.5.dp,
+                modifier = Modifier.size(48.dp)
+            )
+        }
 
         // Player Controls Overlay
         AnimatedVisibility(
@@ -600,6 +624,12 @@ private fun formatDuration(millis: Long): String {
 
 private fun shareMediaUrl(context: Context, url: String, mimeType: String) {
     try {
+        val localFile = com.example.util.MediaCacheUtils.resolveLocalOrCachedFile(context, url)
+        if (localFile != null && localFile.exists()) {
+            val detectedMime = com.example.util.MediaCacheUtils.detectMimeType(localFile.name)
+            com.example.util.MediaCacheUtils.shareFileWithSystem(context, localFile, detectedMime)
+            return
+        }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, url)

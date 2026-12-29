@@ -17,14 +17,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -55,8 +59,21 @@ fun ChannelDetailsSheet(
     onSharePost: (ChannelPost) -> Unit,
     onToggleSavePost: (String) -> Unit,
     onCreatePostClick: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onShareChannel: () -> Unit = {},
+    onOpenImage: (ChannelPost) -> Unit = {}
 ) {
+    var postFilter by remember(channel.id) { mutableStateOf("All") }
+    val filteredSheetPosts = remember(posts, postFilter) {
+        when (postFilter) {
+            "Photos" -> posts.filter { it.imageRes != null || it.imageUrl.isNotBlank() }
+            "Pinned" -> posts.filter { it.isPinned }
+            else -> posts
+        }
+    }
+    val totalChannelLoves = remember(posts, lovedPostIds) {
+        posts.sumOf { it.initialLikes + (if (lovedPostIds.contains(it.postId)) 1 else 0) }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         dragHandle = { BottomSheetDefaults.DragHandle() },
@@ -76,23 +93,30 @@ fun ChannelDetailsSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(104.dp)
+                            .height(122.dp)
                             .padding(horizontal = 16.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(22.dp))
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(
                                         channel.avatarBg,
-                                        channel.avatarBg.copy(alpha = 0.7f),
+                                        channel.avatarBg.copy(alpha = 0.72f),
                                         EmeraldDark
                                     )
                                 )
                             )
+                            .drawBehind {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    radius = size.height * 0.6f,
+                                    center = Offset(size.width * 0.88f, size.height * 0.15f)
+                                )
+                            }
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(16.dp),
+                                .padding(14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top
                         ) {
@@ -109,19 +133,35 @@ fun ChannelDetailsSheet(
                                 )
                             }
 
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.25f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Close channel",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                IconButton(
+                                    onClick = onShareChannel,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.25f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "Share channel",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.25f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close channel",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -193,8 +233,12 @@ fun ChannelDetailsSheet(
                                 contentColor = if (isFollowed) MaterialTheme.colorScheme.onSecondaryContainer else Color.White
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
+                            if (isFollowed) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
                             Text(
                                 text = if (isFollowed) "Following" else "Follow",
                                 fontSize = 12.sp,
@@ -202,6 +246,38 @@ fun ChannelDetailsSheet(
                             )
                         }
                     }
+
+                    // Channel Metrics Summary Strip
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            ChannelMetricColumn(
+                                value = formatCompactCount(channel.initialFollowers + (if (isFollowed) 1 else 0)),
+                                label = "Followers"
+                            )
+                            ChannelMetricColumn(
+                                value = "${posts.size}",
+                                label = "Broadcasts"
+                            )
+                            ChannelMetricColumn(
+                                value = formatCompactCount(totalChannelLoves),
+                                label = "Total Loves"
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // Description Box
                     Surface(
@@ -221,7 +297,7 @@ fun ChannelDetailsSheet(
                         )
                     }
 
-                    // Publish Broadcast CTA for Channel Owners or Contributors
+                    // Publish Broadcast CTA for Channel Owners
                     if (channel.isOwnedByMe) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
@@ -231,7 +307,7 @@ fun ChannelDetailsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("channel_new_post_button")
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -243,30 +319,48 @@ fun ChannelDetailsSheet(
             }
 
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Channel Posts (${posts.size})",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (!channel.isOwnedByMe) {
-                        TextButton(onClick = onCreatePostClick) {
-                            Icon(Icons.Default.Campaign, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Community Post", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Channel Posts (${filteredSheetPosts.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        if (!channel.isOwnedByMe) {
+                            TextButton(
+                                onClick = onCreatePostClick,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Campaign, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Community Post", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(listOf("All", "Photos", "Pinned")) { filter ->
+                            FilterChip(
+                                selected = postFilter == filter,
+                                onClick = { postFilter = filter },
+                                label = { Text(filter, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                            )
                         }
                     }
                 }
             }
 
-            if (posts.isEmpty()) {
+            if (filteredSheetPosts.isEmpty()) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -287,7 +381,7 @@ fun ChannelDetailsSheet(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "No posts yet in ${channel.name}",
+                                text = if (postFilter == "All") "No posts yet in ${channel.name}" else "No $postFilter posts in ${channel.name}",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
                             )
@@ -301,8 +395,10 @@ fun ChannelDetailsSheet(
                     }
                 }
             } else {
-                items(posts, key = { it.postId }) { post ->
-                    val allComments = post.initialComments + (commentsByPost[post.postId] ?: emptyList())
+                items(filteredSheetPosts, key = { it.postId }) { post ->
+                    val allComments = (post.initialComments + (commentsByPost[post.postId] ?: emptyList()))
+                        .distinctBy { it.commentId }
+                        .sortedBy { it.timestampMs }
                     ChannelPostCard(
                         post = post,
                         channel = channel,
@@ -318,11 +414,29 @@ fun ChannelDetailsSheet(
                         onToggleSave = { onToggleSavePost(post.postId) },
                         onToggleFollow = onToggleFollow,
                         onOpenChannel = {},
+                        onOpenImage = { onOpenImage(post) },
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChannelMetricColumn(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 16.sp,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -343,11 +457,53 @@ fun CreateChannelDialog(
         title = { Text("Create Public Channel", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Launch a public broadcast channel where followers can read updates, Love posts, and comment.",
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                // Live Channel Preview Pill
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val previewName = name.trim().ifBlank { "Your Channel Name" }
+                    val previewInitial = previewName.split(" ").filter { it.isNotBlank() }.take(2)
+                        .joinToString("") { it.take(1).uppercase() }.ifEmpty { "CH" }
+                    val previewHandle = "@" + previewName.lowercase().replace(Regex("[^a-z0-9]"), "_").take(16)
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(selectedColor)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(previewInitial, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = previewName,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(Icons.Default.Verified, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(14.dp))
+                            }
+                            Text(
+                                text = "$previewHandle • $selectedCategory",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = name,

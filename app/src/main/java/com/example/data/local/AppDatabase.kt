@@ -22,9 +22,10 @@ import com.example.data.local.Converters
         CallLogEntity::class,
         ProductReviewEntity::class,
         NegotiationEntity::class,
-        SellerProfileEntity::class
+        SellerProfileEntity::class,
+        GiftEntity::class
     ],
-    version = 16,
+    version = 18,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -41,6 +42,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun productReviewDao(): ProductReviewDao
     abstract fun negotiationDao(): NegotiationDao
     abstract fun sellerProfileDao(): SellerProfileDao
+    abstract fun giftDao(): GiftDao
 
     companion object {
         @Volatile

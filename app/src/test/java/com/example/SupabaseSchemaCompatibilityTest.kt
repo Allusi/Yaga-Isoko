@@ -330,7 +330,7 @@ class SupabaseSchemaCompatibilityTest {
             .build()
 
         val service = SupabaseService(client)
-        val firstResult = service.fetchStoriesFromSupabase(listOf("u_friend"))
+        val firstResult = service.fetchStoriesFromSupabase(listOf("u_friend"))!!
         assertEquals(1, firstResult.size)
         assertEquals("st_active", firstResult.single().storyId)
         assertTrue(queriedUrls.last().contains("userId=in."))
@@ -338,7 +338,7 @@ class SupabaseSchemaCompatibilityTest {
 
         // Second fetch must immediately use cached CAMEL_TIMESTAMP_ONLY mode in 1 request
         queriedUrls.clear()
-        val secondResult = service.fetchStoriesFromSupabase(listOf("u_friend"))
+        val secondResult = service.fetchStoriesFromSupabase(listOf("u_friend"))!!
         assertEquals(1, secondResult.size)
         assertEquals(1, queriedUrls.size)
         assertFalse(queriedUrls.single().contains("expiresAt"))

@@ -1,1966 +1,76 @@
 package com.example.ui.screens.chat
 
-import com.example.ui.components.NegotiationView
-import com.example.ui.components.OrderCheckoutDialog
-import com.example.data.local.entity.OrderEntity
-import com.example.ui.components.FullScreenMediaViewerDialog
 import android.Manifest
-import android.content.Intent
+import android.content.Context
 import android.content.pm.PackageManager
-import androidx.activity.compose.BackHandler
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.core.content.ContextCompat
-import android.widget.Toast
 import android.graphics.Bitmap
-import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
-import android.content.Context
 import android.os.Build
-import android.provider.OpenableColumns
 import android.util.Log
-import android.widget.MediaController
-import android.widget.VideoView
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import kotlinx.coroutines.launch
-import androidx.compose.animation.*
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import androidx.core.content.ContextCompat
+import com.example.data.PaymentGatewayHealth
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.FriendRequestEntity
+import com.example.data.local.entity.GiftEntity
+import com.example.data.local.entity.GiftRecipientTarget
 import com.example.data.local.entity.MessageEntity
+import com.example.data.local.entity.NegotiationEntity
+import com.example.data.local.entity.OrderEntity
 import com.example.data.local.entity.ProductEntity
 import com.example.data.local.entity.UserEntity
+import com.example.data.repository.YagaRepository
+import com.example.ui.components.FullScreenMediaViewerDialog
+import com.example.ui.components.OrderCheckoutDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.*
 import com.example.util.CurrencyFormatter
-import com.example.util.NetworkAndCacheHelper
+import com.example.util.TimeUtils
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
-import java.util.*
-import kotlin.random.Random
-
-fun copyUriToLocalStorage(context: Context, uri: Uri, prefix: String): Pair<String, String>? {
-    return try {
-        val fileName = getFileNameFromUri(context, uri) ?: "$prefix"
-        val inputStream = context.contentResolver.openInputStream(uri) ?: return null
-        val file = File(context.filesDir, "${prefix}_${System.currentTimeMillis()}_$fileName")
-        FileOutputStream(file).use { outputStream ->
-            inputStream.copyTo(outputStream)
-        }
-        Pair(fileName, file.absolutePath)
-    } catch (e: Exception) {
-        Log.e("ChatDetailScreen", "Error copying uri: ${e.message}")
-        null
-    }
-}
-
-fun getFileNameFromUri(context: Context, uri: Uri): String? {
-    var result: String? = null
-    if (uri.scheme == "content") {
-        try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex != -1) {
-                        result = cursor.getString(nameIndex)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            // ignore
-        }
-    }
-    if (result == null) {
-        result = uri.path
-        val cut = result?.lastIndexOf('/')
-        if (cut != null && cut != -1) {
-            result = result?.substring(cut + 1)
-        }
-    }
-    return result
-}
-
-@Composable
-fun ChatPatternBackground(
-    bgColor: Color,
-    pattern: String,
-    modifier: Modifier = Modifier
-) {
-    val isDark = bgColor.luminance() < 0.35f
-    val inkColor = if (isDark) {
-        Color.White.copy(alpha = 0.08f)
-    } else {
-        Color.Black.copy(alpha = 0.045f)
-    }
-
-    val gradientBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                bgColor,
-                bgColor.copy(red = (bgColor.red * 1.15f).coerceAtMost(1f), green = (bgColor.green * 1.15f).coerceAtMost(1f), blue = (bgColor.blue * 1.15f).coerceAtMost(1f))
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                bgColor,
-                bgColor.copy(red = (bgColor.red * 0.97f).coerceAtLeast(0f), green = (bgColor.green * 0.97f).coerceAtLeast(0f), blue = (bgColor.blue * 0.97f).coerceAtLeast(0f))
-            )
-        )
-    }
-
-    Box(modifier = modifier.background(gradientBrush)) {
-        if (pattern == "Dots" || pattern == "Grid" || pattern == "Geometric") {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = 44.dp.toPx()
-                if (pattern == "Dots") {
-                    var x = step / 2
-                    while (x < size.width) {
-                        var y = step / 2
-                        while (y < size.height) {
-                            drawCircle(
-                                color = inkColor,
-                                radius = 2.dp.toPx(),
-                                center = androidx.compose.ui.geometry.Offset(x, y)
-                            )
-                            y += step
-                        }
-                        x += step
-                    }
-                } else if (pattern == "Grid") {
-                    var x = 0f
-                    while (x < size.width) {
-                        drawLine(
-                            color = inkColor,
-                            start = androidx.compose.ui.geometry.Offset(x, 0f),
-                            end = androidx.compose.ui.geometry.Offset(x, size.height),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        x += step
-                    }
-                    var y = 0f
-                    while (y < size.height) {
-                        drawLine(
-                            color = inkColor,
-                            start = androidx.compose.ui.geometry.Offset(0f, y),
-                            end = androidx.compose.ui.geometry.Offset(size.width, y),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        y += step
-                    }
-                } else if (pattern == "Geometric") {
-                    var x = 0f
-                    while (x < size.width + size.height) {
-                        drawLine(
-                            color = inkColor,
-                            start = androidx.compose.ui.geometry.Offset(x, 0f),
-                            end = androidx.compose.ui.geometry.Offset(0f, x),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        x += step * 1.5f
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun WallpaperPickerDialog(
-    currentBgColor: Color,
-    currentPattern: String,
-    onWallpaperSelected: (Color, String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var selectedColor by remember { mutableStateOf(currentBgColor) }
-    var selectedPattern by remember { mutableStateOf(currentPattern) }
-
-    val colorChoices = remember {
-        listOf(
-            Color(0xFFEFEAE2), // Warm Linen
-            Color(0xFFDCF8C6), // Fresh Mint
-            Color(0xFFE3F2FD), // Soft Sky
-            Color(0xFFFCE4EC), // Rose Blossom
-            Color(0xFF1E293B), // Midnight Obsidian
-            Color(0xFF312E81)  // Royal Indigo
-        )
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("wallpaper_picker_dialog"),
-        title = { Text("Customize Chat Wallpaper", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text("Background Color", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    colorChoices.forEachIndexed { index, color ->
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .border(
-                                    width = if (selectedColor.toArgb() == color.toArgb()) 3.dp else 1.dp,
-                                    color = if (selectedColor.toArgb() == color.toArgb()) EmeraldPrimary else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = CircleShape
-                                )
-                                .clickable { selectedColor = color }
-                                .testTag("wallpaper_color_$index")
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("Chat Pattern", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                    listOf("None", "Dots", "Grid", "Geometric").forEach { pat ->
-                        FilterChip(
-                            selected = selectedPattern == pat,
-                            onClick = { selectedPattern = pat },
-                            label = { Text(pat) },
-                            modifier = Modifier.testTag("wallpaper_pattern_$pat")
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onWallpaperSelected(selectedColor, selectedPattern)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                modifier = Modifier.testTag("apply_wallpaper_button")
-            ) {
-                Text("Apply")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
-}
-
-@Composable
-fun VoiceNoteWaveformPlayer(
-    message: MessageEntity,
-    isOutgoing: Boolean,
-    modifier: Modifier = Modifier
-) {
-    var isPlaying by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
-    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
-    var preparedSource by remember { mutableStateOf<String?>(null) }
-
-    val totalSeconds = remember(message.text) {
-        val regex = Regex("""\((\d+):(\d+)\)""")
-        val match = regex.find(message.text)
-        if (match != null) {
-            val mins = match.groupValues[1].toIntOrNull() ?: 0
-            val secs = match.groupValues[2].toIntOrNull() ?: 0
-            (mins * 60 + secs).coerceAtLeast(1)
-        } else {
-            14
-        }
-    }
-
-    val barAmplitudes = remember(message.messageId) {
-        val seed = message.messageId.hashCode()
-        val random = Random(seed)
-        List(26) { random.nextFloat().coerceIn(0.2f, 1.0f) }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            try {
-                mediaPlayer?.stop()
-                mediaPlayer?.release()
-                mediaPlayer = null
-                preparedSource = null
-            } catch (_: Exception) {}
-        }
-    }
-
-    LaunchedEffect(isPlaying, playbackSpeed) {
-        if (isPlaying) {
-            val audioPath = message.mediaUrl
-            val isNetwork = audioPath.startsWith("http")
-            val audioFile = if (audioPath.isNotBlank() && !isNetwork) File(audioPath) else null
-            if (isNetwork || (audioFile != null && audioFile.exists())) {
-                try {
-                    val mp = if (mediaPlayer != null && preparedSource == audioPath) {
-                        mediaPlayer!!.apply {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                playbackParams = playbackParams.setSpeed(playbackSpeed)
-                            }
-                            if (!this.isPlaying) start()
-                        }
-                    } else {
-                        mediaPlayer?.release()
-                        MediaPlayer().apply {
-                            setDataSource(audioPath)
-                            prepare()
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                playbackParams = playbackParams.setSpeed(playbackSpeed)
-                            }
-                            start()
-                        }.also {
-                            mediaPlayer = it
-                            preparedSource = audioPath
-                        }
-                    }
-                    val durationMs = mp.duration.coerceAtLeast(1000)
-                    while (isPlaying && mp.isPlaying) {
-                        progress = (mp.currentPosition.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                        kotlinx.coroutines.delay(50)
-                    }
-                    if (!mp.isPlaying && isPlaying) {
-                        isPlaying = false
-                        progress = 0f
-                        try {
-                            mp.seekTo(0)
-                        } catch (_: Exception) {}
-                    }
-                } catch (_: Exception) {
-                    isPlaying = false
-                }
-            } else {
-                val durationMs = (totalSeconds * 1000L / playbackSpeed).toLong().coerceAtLeast(500L)
-                val initialElapsed = (progress * durationMs).toLong()
-                val startTime = System.currentTimeMillis() - initialElapsed
-                while (isPlaying) {
-                    val elapsed = System.currentTimeMillis() - startTime
-                    progress = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                    if (progress >= 1f) {
-                        isPlaying = false
-                        progress = 0f
-                        break
-                    }
-                    kotlinx.coroutines.delay(50)
-                }
-            }
-        } else {
-            try {
-                if (mediaPlayer?.isPlaying == true) {
-                    mediaPlayer?.pause()
-                }
-            } catch (_: Exception) {}
-        }
-    }
-
-    val activeColor = if (isOutgoing) Color(0xFF1E3A8A) else EmeraldPrimary
-    val isSending = isOutgoing && (message.status == "SENDING" || message.status == "PENDING")
-    val formattedTotalTime = remember(totalSeconds) {
-        val m = totalSeconds / 60
-        val s = totalSeconds % 60
-        "$m:${String.format(Locale.getDefault(), "%02d", s)}"
-    }
-
-    Column(
-        modifier = modifier
-            .width(230.dp)
-            .padding(4.dp)
-            .testTag("voice_note_player_${message.messageId}")
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { if (!isSending) isPlaying = !isPlaying },
-                enabled = !isSending,
-                modifier = Modifier
-                    .size(48.dp)
-                    .padding(4.dp)
-                    .clip(CircleShape)
-                    .background(activeColor.copy(alpha = 0.2f), CircleShape)
-                    .testTag("voice_note_play_button_${message.messageId}")
-            ) {
-                if (isSending) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = activeColor,
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = activeColor,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(28.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                barAmplitudes.forEachIndexed { index, amp ->
-                    val barProgress = index.toFloat() / barAmplitudes.size.toFloat()
-                    val isPassed = barProgress <= progress
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .height((amp * 26).dp.coerceAtLeast(4.dp))
-                            .background(
-                                color = if (isSending) activeColor.copy(alpha = 0.4f) else if (isPassed) activeColor else activeColor.copy(alpha = 0.3f),
-                                shape = RoundedCornerShape(1.5.dp)
-                            )
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isSending) {
-                    Icon(Icons.Default.Schedule, contentDescription = null, tint = activeColor, modifier = Modifier.size(12.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-                Text(
-                    text = if (isSending) "Sending voice note..." else "$formattedTotalTime • Voice Note",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = activeColor.copy(alpha = 0.15f),
-                modifier = Modifier
-                    .clickable {
-                        playbackSpeed = when (playbackSpeed) {
-                            1.0f -> 1.5f
-                            1.5f -> 2.0f
-                            else -> 1.0f
-                        }
-                    }
-                    .testTag("voice_note_speed_button_${message.messageId}")
-            ) {
-                Text(
-                    text = if (playbackSpeed == 1.0f) "1x" else if (playbackSpeed == 1.5f) "1.5x" else "2x",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = activeColor,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun VideoPlayerDialog(
-    videoUrl: String,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black),
-            contentAlignment = Alignment.Center
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        val uri = Uri.parse(videoUrl)
-                        setVideoURI(uri)
-                        setMediaController(MediaController(ctx))
-                        start()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(300.dp)
-            )
-
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
-                    .size(48.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-            ) {
-                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmojiPickerSheet(
-    onEmojiSelected: (String) -> Unit,
-    onStickerSelected: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Emojis, 1: Stickers, 2: GIFs
-
-    val emojis = remember {
-        listOf(
-            "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "🥲", "😊",
-            "😇", "🙂", "🙃", "😉", "😌", "😍", "🥰", "😘", "😗", "😙",
-            "😚", "😋", "😛", "😝", "😜", "🤪", "🤨", "🧐", "🤓", "😎",
-            "🥸", "🤩", "🥳", "😏", "😒", "😞", "😔", "😟", "😕", "🙁",
-            "☹️", "😣", "😖", "😫", "😩", "🥺", "😢", "😭", "😮‍💨", "😤",
-            "😠", "😡", "🤬", "🤯", "😳", "🥵", "🥶", "😱", "😨", "😰",
-            "😥", "😓", "🤗", "🤔", "🫣", "🤭", "🫢", "🫡", "🤫", "🫠",
-            "🤥", "😶", "😶‍🌫️", "😐", "😑", "😬", "🙄", "😯", "😦", "😧",
-            "😮", "😲", "🥱", "😴", "🤤", "😪", "😵", "😵‍💫", "🤐", "🥴",
-            "🤢", "🤮", "🤧", "😷", "🤒", "🤕", "🤑", "🤠", "😈", "👿",
-            "👍", "👎", "👏", "🙌", "👐", "🤲", "🤝", "🙏", "✌️", "🤟",
-            "🤘", "🤙", "🤌", "🤏", "👌", "🤌", "👈", "👉", "👆", "👇",
-            "☝️", "✋", "🤚", "🖐️", "🖖", "👋", "✍️", "💪", "🦾", "🖕",
-            "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💔",
-            "❣️", "💕", "💞", "💓", "💗", "💖", "💘", "💝", "❤️‍🔥", "❤️‍🩹",
-            "🛍️", "🏷️", "📦", "💳", "📱", "💼", "🔥", "💯", "🎉", "🇷🇼",
-            "💰", "🛒", "🏬", "🏪", "💎", "👑", "🚀", "⚡", "✨", "🏆"
-        )
-    }
-
-    val stickers = remember {
-        listOf(
-            "Isoko Express 🚚" to "🚚 Fast Express Delivery",
-            "Deal Approved 🔥" to "🔥 Hot Deal Approved!",
-            "Order Shipped 📦" to "📦 Package On Its Way",
-            "Best Price 💰" to "💰 Best Price Guaranteed",
-            "Verified Seller ✅" to "✅ Verified Premium Seller",
-            "Top Quality ⭐" to "⭐ 5-Star Quality Item",
-            "Call Me 📞" to "📞 Let's Speak On Call",
-            "Discount Alert 🏷️" to "🏷️ Special Price Drop!",
-            "Thank You 🙏" to "🙏 Murakoze / Thank You",
-            "Burundi Pride 🇧🇮" to "🇧🇮 Crafted in Burundi"
-        )
-    }
-
-    val gifs = remember {
-        listOf(
-            "Deal Closed! 🎉" to "🎉 High-five! Deal is completed smoothly.",
-            "Shopping Spree 🛒" to "🛒 Loading basket with awesome items!",
-            "Mind Blown 🤯" to "🤯 Unbelievable quality and speed!",
-            "Fire Offer 🔥" to "🔥 This offer is burning hot!",
-            "Laughing Out Loud 😂" to "😂 Pure joy & humor in conversation",
-            "Dancing Celebration 🕺" to "🕺 Celebrating successful transaction!"
-        )
-    }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(280.dp)
-            .testTag("emoji_sticker_sheet")
-    ) {
-        Column(modifier = Modifier.padding(6.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    modifier = Modifier.weight(1f),
-                    containerColor = Color.Transparent,
-                    contentColor = EmeraldPrimary,
-                    divider = {}
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = { Text("Emojis (${emojis.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = { Text("Stickers", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = { Text("GIFs & Memes", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                    )
-                }
-
-                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            when (selectedTab) {
-                0 -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 38.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(emojis) { emoji ->
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { onEmojiSelected(emoji) }
-                                    .padding(4.dp)
-                            ) {
-                                Text(text = emoji, fontSize = 22.sp)
-                            }
-                        }
-                    }
-                }
-                1 -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp)
-                    ) {
-                        items(stickers) { (title, subtitle) ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.3f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onStickerSelected(title) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(EmeraldContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(title.takeLast(2), fontSize = 18.sp)
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
-                                        Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = EmeraldPrimary)
-                                        Text(subtitle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp)
-                    ) {
-                        items(gifs) { (title, subtitle) ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = 1.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onStickerSelected("GIF: $title") }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = GoldAccent.copy(alpha = 0.2f)
-                                    ) {
-                                        Text(
-                                            "GIF",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = EmeraldPrimary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                        Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Send GIF",
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProductShareDialog(
-    products: List<ProductEntity>,
-    preferredCurrency: String = "BIF",
-    onProductSelected: (ProductEntity) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("product_share_dialog"),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Storefront, contentDescription = null, tint = GoldAccent)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Share Product from Isoko", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            if (products.isEmpty()) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 20.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Inventory2,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(36.dp)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "No Isoko products listed yet",
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Browse or create a listing in Isoko to share products directly in chat.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 300.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(products) { prod ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onProductSelected(prod) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(EmeraldContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (prod.imageUrls.firstOrNull()?.isNotBlank() == true) {
-                                        AsyncImage(
-                                            model = prod.imageUrls.first(),
-                                            contentDescription = prod.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Default.ShoppingBag,
-                                            contentDescription = null,
-                                            tint = EmeraldPrimary,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = prod.title,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${CurrencyFormatter.formatPrice(prod.price, preferredCurrency, prod.currency)} • ${prod.category}",
-                                        fontSize = 12.sp,
-                                        color = EmeraldPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                Button(
-                                    onClick = { onProductSelected(prod) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(34.dp)
-                                ) {
-                                    Text("Share", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        }
-    )
-}
-
-@Composable
-private fun LocationShareDialog(
-    defaultRegion: String,
-    onShareLocation: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val quickPlaces = remember(defaultRegion) {
-        listOf(
-            "$defaultRegion Center",
-            "Bujumbura Mairie",
-            "Rohero Avenue",
-            "Kamenge Market",
-            "Gitega Central",
-            "Ngozi Town"
-        ).distinct()
-    }
-    var addressInput by remember(defaultRegion) { mutableStateOf("$defaultRegion, Burundi") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("location_picker_dialog"),
-        icon = { Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color(0xFF009688), modifier = Modifier.size(30.dp)) },
-        title = { Text("Share Location", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Enter an address, quarter, or meeting point in Burundi:",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = addressInput,
-                    onValueChange = { addressInput = it },
-                    label = { Text("Location / Landmark") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = EmeraldPrimary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("location_address_input")
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    quickPlaces.chunked(2).forEach { rowPlaces ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            rowPlaces.forEach { place ->
-                                FilterChip(
-                                    selected = addressInput.equals(place, ignoreCase = true),
-                                    onClick = { addressInput = place },
-                                    label = { Text(place, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val loc = addressInput.trim().ifBlank { "$defaultRegion, Burundi" }
-                    onShareLocation(loc)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                modifier = Modifier.testTag("confirm_send_location_button")
-            ) {
-                Text("Send Location")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-private fun ContactShareDialog(
-    conversations: List<ConversationEntity>,
-    friendRequests: List<FriendRequestEntity>,
-    currentConversationId: String?,
-    onShareContact: (name: String, phone: String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val savedContacts = remember(conversations, friendRequests, currentConversationId) {
-        val list = mutableListOf<Pair<String, String>>()
-        conversations.forEach { conv ->
-            if (!conv.isGroup &&
-                conv.conversationId != currentConversationId &&
-                conv.participantName.isNotBlank() &&
-                conv.participantPhone.isNotBlank()
-            ) {
-                list.add(conv.participantName to conv.participantPhone)
-            }
-        }
-        friendRequests.filter { it.status == "ACCEPTED" }.forEach { req ->
-            val phone = if (req.isOutgoing) req.recipientPhone else req.senderPhone
-            val name = if (req.isOutgoing) phone else req.senderName
-            if (name.isNotBlank() && phone.isNotBlank()) {
-                list.add(name to phone)
-            }
-        }
-        list.distinctBy { it.second.filter { c -> c.isDigit() }.takeLast(8).ifEmpty { it.first } }
-    }
-
-    var contactName by remember { mutableStateOf("") }
-    var contactPhone by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("contact_picker_dialog"),
-        icon = { Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF0288D1), modifier = Modifier.size(30.dp)) },
-        title = { Text("Share Contact Card", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (savedContacts.isNotEmpty()) {
-                    Text(
-                        text = "Your Yaga Contacts",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 160.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(savedContacts) { (cName, cPhone) ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onShareContact(cName, cPhone) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(shape = CircleShape, color = EmeraldContainer, modifier = Modifier.size(36.dp)) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(cName.take(1).uppercase(), fontWeight = FontWeight.Bold, color = EmeraldDark)
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(cName, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                                        Text(cPhone, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Share contact", tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-
-                Text(
-                    text = "Or enter contact details",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = contactName,
-                    onValueChange = { contactName = it },
-                    label = { Text("Contact Name") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = EmeraldPrimary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("share_contact_name_input")
-                )
-                OutlinedTextField(
-                    value = contactPhone,
-                    onValueChange = { contactPhone = it },
-                    label = { Text("Phone Number") },
-                    placeholder = { Text("+257 79 123 456") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = EmeraldPrimary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("share_contact_phone_input")
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val trimmedName = contactName.trim()
-                    val trimmedPhone = contactPhone.trim().let { p ->
-                        if (p.isNotBlank() && !p.startsWith("+")) "+257 $p" else p
-                    }
-                    if (trimmedName.isNotBlank() && trimmedPhone.isNotBlank()) {
-                        onShareContact(trimmedName, trimmedPhone)
-                    }
-                },
-                enabled = contactName.isNotBlank() && contactPhone.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                modifier = Modifier.testTag("confirm_send_contact_button")
-            ) {
-                Text("Send Contact")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-private fun AttachmentOptionItem(
-    icon: ImageVector,
-    label: String,
-    color: Color,
-    testTag: String = "",
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
-            .clickable { onClick() }
-            .padding(4.dp)
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = color,
-            modifier = Modifier.size(50.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(24.dp))
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-fun MessageBubble(
-    message: MessageEntity,
-    currentUserId: String = "usr_self_101",
-    onImageClick: (String) -> Unit,
-    onVideoClick: (String) -> Unit = {},
-    onLongClick: () -> Unit = {},
-    onCallClick: (Boolean) -> Unit = {},
-    onOrderClick: (OrderEntity) -> Unit = {},
-    onOrderNow: (ProductEntity) -> Unit = {},
-    orders: List<OrderEntity> = emptyList(),
-    products: List<ProductEntity> = emptyList(),
-    mediaAutoDownload: String = LocalMediaAutoDownloadPolicy.current,
-    preferredCurrency: String = "BIF",
-    onCallContact: (String, String, Boolean) -> Unit = { _, _, _ -> },
-    onDocumentClick: (MessageEntity) -> Unit = {}
-) {
-    val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
-    val strings = LocalAppStrings.current
-    val formatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val timeStr = remember(message.timestamp) { formatter.format(Date(message.timestamp)) }
-
-    val isOutgoing = message.senderId == currentUserId ||
-            message.senderId == "usr_self_101" ||
-            (message.senderId.isEmpty() && message.isOutgoing)
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.4f
-    val bubbleColor = if (isOutgoing) {
-        if (isDarkSurface) Color(0xFF005C4B) else Color(0xFFE7FFDB)
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val bubbleTextColor = if (isOutgoing && isDarkSurface) Color(0xFFE9EDEF) else MaterialTheme.colorScheme.onSurface
-    val timestampColor = if (isOutgoing && isDarkSurface) Color(0xFFAEBAC1) else MaterialTheme.colorScheme.onSurfaceVariant
-
-    var manualDownloadApproved by remember(message.messageId) { mutableStateOf(false) }
-    val allowMediaLoad = manualDownloadApproved || isOutgoing ||
-        NetworkAndCacheHelper.shouldAutoDownloadMedia(context, message.mediaUrl, mediaAutoDownload)
-
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val initialOffsetY = remember { with(density) { 24.dp.toPx() } }
-
-    val animAlpha = remember { androidx.compose.animation.core.Animatable(0f) }
-    val animOffsetY = remember { androidx.compose.animation.core.Animatable(initialOffsetY) }
-
-    LaunchedEffect(message.messageId) {
-        this.launch {
-            animAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.tween(durationMillis = 300, easing = androidx.compose.animation.core.LinearOutSlowInEasing)
-            )
-        }
-        this.launch {
-            animOffsetY.animateTo(
-                targetValue = 0f,
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioLowBouncy,
-                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-                )
-            )
-        }
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .graphicsLayer {
-                alpha = animAlpha.value
-                translationY = animOffsetY.value
-            },
-        horizontalArrangement = if (isOutgoing) Arrangement.End else Arrangement.Start
-    ) {
-        Column(
-            horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
-        ) {
-            Surface(
-                shape = RoundedCornerShape(
-                    topStart = 14.dp,
-                    topEnd = 14.dp,
-                    bottomStart = if (isOutgoing) 14.dp else 2.dp,
-                    bottomEnd = if (isOutgoing) 2.dp else 14.dp
-                ),
-                color = bubbleColor,
-                shadowElevation = 1.dp,
-                modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .pointerInput(message.messageId) {
-                        detectTapGestures(
-                            onLongPress = { onLongClick() }
-                        )
-                    }
-                    .testTag("message_bubble_${message.messageId}")
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).animateContentSize()) {
-
-                    // 1. Audio / Voice Note Message Type
-                    if (message.mediaType == "AUDIO" || message.text.contains("Voice Note")) {
-                        VoiceNoteWaveformPlayer(
-                            message = message,
-                            isOutgoing = isOutgoing
-                        )
-                    }
-
-                    // 2. Video Message Type
-                    else if (message.mediaType == "VIDEO" || (message.mediaUrl.isNotBlank() && (message.mediaUrl.endsWith(".mp4") || message.mediaUrl.endsWith(".mkv") || message.mediaUrl.endsWith(".mov")))) {
-                        val isMediaSending = isOutgoing && (message.status == "SENDING" || message.status == "PENDING")
-                        if (!allowMediaLoad && !isMediaSending) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { manualDownloadApproved = true }
-                                    .testTag("manual_media_download_prompt_${message.messageId}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(16.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Download,
-                                        contentDescription = strings.tapToDownloadMedia,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(34.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "${strings.tapToDownloadMedia} ($mediaAutoDownload)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "VIDEO",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.Black)
-                                    .clickable { if (!isMediaSending) onVideoClick(message.mediaUrl) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (message.mediaUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = message.mediaUrl,
-                                        contentDescription = "Video Thumbnail",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-
-                                if (isMediaSending) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.55f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(36.dp),
-                                                color = Color.White,
-                                                strokeWidth = 3.dp
-                                            )
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Schedule,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "Sending video...",
-                                                    color = Color.White,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(50.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = "Play Video",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(32.dp)
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = Color.Black.copy(alpha = 0.7f),
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(Icons.Default.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("VIDEO", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
-
-                    // 3. Image Message Type
-                    else if (message.mediaType == "IMAGE" || (message.mediaUrl.isNotBlank() && message.mediaType != "PRODUCT" && message.mediaType != "FILE" && message.mediaType != "LOCATION" && message.mediaType != "CONTACT")) {
-                        val isMediaSending = isOutgoing && (message.status == "SENDING" || message.status == "PENDING")
-                        if (!allowMediaLoad && !isMediaSending) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { manualDownloadApproved = true }
-                                    .testTag("manual_media_download_prompt_${message.messageId}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(16.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Download,
-                                        contentDescription = strings.tapToDownloadMedia,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(34.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "${strings.tapToDownloadMedia} ($mediaAutoDownload)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            ) {
-                                AsyncImage(
-                                    model = message.mediaUrl.ifBlank { "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600" },
-                                    contentDescription = "Attached Image",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clickable { if (!isMediaSending) onImageClick(message.mediaUrl) }
-                                        .testTag("chat_message_image")
-                                )
-
-                                if (isMediaSending) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.5f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(36.dp),
-                                                color = Color.White,
-                                                strokeWidth = 3.dp
-                                            )
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Schedule,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "Sending image...",
-                                                    color = Color.White,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
-
-                    // 4. File / Document Message Type
-                    else if (message.mediaType == "FILE") {
-                        val isFileSending = isOutgoing && (message.status == "SENDING" || message.status == "PENDING")
-                        val fileName = remember(message.text, message.mediaUrl) {
-                            if (message.text.isNotBlank() && !message.text.startsWith("file_")) message.text else File(message.mediaUrl).name
-                        }
-                        val fileSizeStr = remember(message.mediaUrl) {
-                            val file = File(message.mediaUrl)
-                            if (file.exists()) {
-                                val kb = file.length() / 1024.0
-                                val mb = kb / 1024.0
-                                when {
-                                    mb >= 1.0 -> String.format(Locale.getDefault(), "%.1f MB", mb)
-                                    kb >= 1.0 -> String.format(Locale.getDefault(), "%.1f KB", kb)
-                                    else -> "${file.length()} Bytes"
-                                }
-                            } else {
-                                "Tap to view details"
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { if (!isFileSending) onDocumentClick(message) }
-                                .testTag("file_message_card_${message.messageId}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF7F66FF)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = Color.White)
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = fileName,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (isFileSending) {
-                                            Icon(Icons.Default.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(11.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                        }
-                                        Text(
-                                            text = if (isFileSending) "Sending..." else fileSizeStr,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                if (isFileSending) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = EmeraldPrimary, strokeWidth = 2.dp)
-                                } else {
-                                    Icon(Icons.Default.OpenInNew, contentDescription = "Open document", tint = EmeraldPrimary)
-                                }
-                            }
-                        }
-                    }
-
-                    // 5. Location Card
-                    else if (message.mediaType == "LOCATION" || message.text.startsWith("📍")) {
-                        val locationQuery = remember(message.text) {
-                            message.text.removePrefix("📍 Shared Location:").removePrefix("📍").trim()
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF009688).copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    val geoUri = Uri.parse("geo:0,0?q=${Uri.encode(locationQuery)}")
-                                    val mapIntent = Intent(Intent.ACTION_VIEW, geoUri)
-                                    try {
-                                        context.startActivity(mapIntent)
-                                    } catch (e: Exception) {
-                                        clipboardManager.setText(AnnotatedString(locationQuery))
-                                        Toast.makeText(context, "Location copied: $locationQuery", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                                .testTag("location_message_card_${message.messageId}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color(0xFF009688).copy(alpha = 0.15f),
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Default.LocationOn,
-                                            contentDescription = "Shared location",
-                                            tint = Color(0xFF009688),
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Shared Location",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF009688)
-                                    )
-                                    Text(
-                                        text = locationQuery.ifBlank { message.text },
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Tap to open in Maps",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Icon(
-                                    Icons.Default.Directions,
-                                    contentDescription = "Directions",
-                                    tint = Color(0xFF009688),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // 6. Contact Card
-                    else if (message.mediaType == "CONTACT" || message.text.startsWith("👤")) {
-                        val (contactName, contactPhone) = remember(message.text) {
-                            val clean = message.text.removePrefix("👤 Contact:").removePrefix("👤").trim()
-                            val openParen = clean.lastIndexOf('(')
-                            val closeParen = clean.lastIndexOf(')')
-                            if (openParen in 1 until closeParen) {
-                                clean.substring(0, openParen).trim() to clean.substring(openParen + 1, closeParen).trim()
-                            } else {
-                                clean to ""
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF0288D1).copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .testTag("contact_message_card_${message.messageId}")
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color(0xFF0288D1).copy(alpha = 0.15f),
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = contactName.take(1).uppercase().ifBlank { "C" },
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF0288D1)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Contact Card",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0288D1)
-                                        )
-                                        Text(
-                                            text = contactName.ifBlank { message.text },
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (contactPhone.isNotBlank()) {
-                                            Text(
-                                                text = contactPhone,
-                                                fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceEvenly
-                                ) {
-                                    if (contactPhone.isNotBlank()) {
-                                        TextButton(
-                                            onClick = { onCallContact(contactName, contactPhone, false) },
-                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                        ) {
-                                            Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(16.dp), tint = EmeraldPrimary)
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Call", fontSize = 12.sp, color = EmeraldPrimary, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            val clipText = if (contactPhone.isNotBlank()) "$contactName ($contactPhone)" else contactName
-                                            clipboardManager.setText(AnnotatedString(clipText))
-                                            Toast.makeText(context, "Contact copied", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                    ) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFF0288D1))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Copy", fontSize = 12.sp, color = Color(0xFF0288D1), fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 7. Product Card from Isoko
-                    else if (message.mediaType == "PRODUCT" || message.text.startsWith("🛍️")) {
-                        val isProductSending = isOutgoing && (message.status == "SENDING" || message.status == "PENDING")
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isDarkSurface) Color(0xFF2B2310) else Color(0xFFFFFBEB),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, GoldAccent),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Storefront, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("ISOKO MARKETPLACE ITEM", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = GoldAccent)
-                                    if (isProductSending) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), color = GoldAccent, strokeWidth = 1.5.dp)
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                if (message.mediaUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = message.mediaUrl,
-                                        contentDescription = "Product Image",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(130.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                }
-
-                                Text(
-                                    text = message.text,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-
-                                // Show Order Now button for shared products
-                                val sharedProduct = products.find { message.text.contains(it.title) }
-                                if (sharedProduct != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = CurrencyFormatter.formatPrice(sharedProduct.price, preferredCurrency, sharedProduct.currency),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = EmeraldPrimary
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Button(
-                                        onClick = { onOrderNow(sharedProduct) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 48.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(vertical = 4.dp)
-                                    ) {
-                                        Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Order Now in Chat", fontSize = 12.sp)
-                                    }
-                                }
-
-                                if (message.text.contains("TRANSACTION COMPLETED") || message.text.contains("DEAL CLOSED")) {
-                                    val foundOrder = orders.find { message.text.contains(it.productTitle) || message.text.contains(it.orderId) }
-                                    if (foundOrder != null) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Button(
-                                            onClick = { onOrderClick(foundOrder) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .defaultMinSize(minHeight = 48.dp),
-                                            shape = RoundedCornerShape(8.dp),
-                                            contentPadding = PaddingValues(vertical = 4.dp)
-                                        ) {
-                                            Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Track Order Handling", fontSize = 12.sp)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 8. Call History Bubble
-                    else if (message.mediaType == "CALL" || message.text.contains("Voice Call") || message.text.contains("Video Call") || message.text.contains("Missed Call")) {
-                        val isVideo = message.text.contains("Video Call")
-                        val isMissed = message.text.contains("Missed")
-                        val isUnanswered = isMissed || message.text.contains("No answer", ignoreCase = true) || message.text.contains("(0s)")
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .testTag("call_history_card_${message.messageId}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                isMissed -> MaterialTheme.colorScheme.errorContainer
-                                                isUnanswered -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                                else -> EmeraldContainer
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isVideo) Icons.Default.Videocam else Icons.Default.Phone,
-                                        contentDescription = null,
-                                        tint = when {
-                                            isMissed -> MaterialTheme.colorScheme.error
-                                            isUnanswered -> MaterialTheme.colorScheme.onSurfaceVariant
-                                            else -> EmeraldPrimary
-                                        },
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = message.text,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = if (isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = when {
-                                            isMissed -> "Tap to call back"
-                                            isUnanswered -> "No answer"
-                                            else -> "Call completed"
-                                        },
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onCallClick(isVideo) },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isVideo) Icons.Default.Videocam else Icons.Default.Phone,
-                                        contentDescription = "Call Back",
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Standard Text Content
-                    if (message.text.isNotBlank() &&
-                        message.mediaType != "PRODUCT" &&
-                        !message.text.startsWith("🛍️") &&
-                        message.mediaType != "FILE" &&
-                        message.mediaType != "AUDIO" &&
-                        message.mediaType != "CALL" &&
-                        message.mediaType != "LOCATION" &&
-                        !message.text.startsWith("📍") &&
-                        message.mediaType != "CONTACT" &&
-                        !message.text.startsWith("👤") &&
-                        !message.text.contains("Voice Call") &&
-                        !message.text.contains("Video Call") &&
-                        !message.text.contains("Missed Call")
-                    ) {
-                        Text(
-                            text = message.text,
-                            fontSize = 15.sp,
-                            color = bubbleTextColor,
-                            lineHeight = 20.sp
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    // Time & Delivery Status Ticks
-                    Row(
-                        modifier = Modifier.wrapContentWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = timeStr,
-                            fontSize = 10.sp,
-                            color = timestampColor
-                        )
-
-                        if (isOutgoing) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            val (icon, tint) = when (message.status) {
-                                "SENDING", "PENDING" -> Icons.Default.Schedule to timestampColor
-                                "READ" -> Icons.Default.DoneAll to ReadBlue
-                                "DELIVERED" -> Icons.Default.DoneAll to timestampColor
-                                else -> Icons.Default.Check to timestampColor
-                            }
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = message.status,
-                                tint = tint,
-                                modifier = Modifier
-                                    .size(15.dp)
-                                    .testTag("message_status_${message.status.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (message.reactions.isNotBlank()) {
-                val reactionList = message.reactions.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                if (reactionList.isNotEmpty()) {
-                    val groupedReactions = reactionList.groupingBy { it }.eachCount()
-                    Row(
-                        modifier = Modifier
-                            .padding(top = 2.dp, start = 4.dp, end = 4.dp)
-                            .testTag("message_reactions_${message.messageId}"),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        groupedReactions.forEach { (emoji, count) ->
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shadowElevation = 1.dp,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { onLongClick() }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(text = emoji, fontSize = 13.sp)
-                                    if (count > 1) {
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text(
-                                            text = count.toString(),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun ChatDetailScreen(
@@ -1969,16 +79,21 @@ fun ChatDetailScreen(
     products: List<ProductEntity> = emptyList(),
     orders: List<OrderEntity> = emptyList(),
     currentUser: UserEntity? = null,
-    negotiations: List<com.example.data.local.entity.NegotiationEntity> = emptyList(),
+    negotiations: List<NegotiationEntity> = emptyList(),
+    mediaTransfers: Map<String, com.example.util.MediaTransferState> = emptyMap(),
     onSendMessage: (text: String, mediaUrl: String, mediaType: String) -> Unit = { _, _, _ -> },
+    onRetryMessageSend: (messageId: String) -> Unit = {},
+    onCancelMediaUpload: (messageId: String) -> Unit = {},
+    onDownloadMedia: (messageId: String, mediaUrl: String, mediaType: String, fileName: String?) -> Unit = { _, _, _, _ -> },
     onToggleReaction: (messageId: String, emoji: String) -> Unit = { _, _ -> },
     onStartCall: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onStartGroupCall: (conversationId: String, groupTitle: String, memberPhones: List<String>, isVideo: Boolean) -> Unit = { _, _, _, _ -> },
     onUpdateGroupMembers: (conversationId: String, memberIds: String, adminIds: String, count: Int) -> Unit = { _, _, _, _ -> },
     onUpdateGroupDetails: (conversationId: String, title: String, description: String) -> Unit = { _, _, _ -> },
     onOrderClick: (OrderEntity) -> Unit = {},
     onOrderNow: (ProductEntity) -> Unit = {},
     onPlaceOrder: (ProductEntity, Int, String, String, String) -> Unit = { _, _, _, _, _ -> },
-    onCheckCheckoutReadiness: (suspend () -> com.example.data.PaymentGatewayHealth)? = null,
+    onCheckCheckoutReadiness: (suspend () -> PaymentGatewayHealth)? = null,
     onVerifyAndSubmitOrder: (suspend (
         ProductEntity,
         Int,
@@ -2000,7 +115,16 @@ fun ChatDetailScreen(
     friendRequests: List<FriendRequestEntity> = emptyList(),
     preferredCurrency: String = "BIF",
     defaultRegion: String = "Bujumbura",
+    gifts: List<GiftEntity> = emptyList(),
+    onSendGiftClick: ((GiftRecipientTarget) -> Unit)? = null,
+    onOpenGift: (GiftEntity) -> Unit = {},
+    onTogglePin: (() -> Unit)? = null,
+    onSendFriendRequest: ((phone: String, name: String) -> Unit)? = null,
+    onLoadContactDetails: (suspend (participantId: String, phone: String) -> YagaRepository.ContactProfileDetails)? = null,
     onOpenConversation: (String) -> Unit = {},
+    onEditMessage: (messageId: String, newText: String) -> Unit = { _, _ -> },
+    onDeleteMessage: (messageId: String) -> Unit = {},
+    onForwardMessage: (targetConversationId: String, text: String, mediaUrl: String, mediaType: String) -> Unit = { _, _, _, _ -> },
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -2011,9 +135,14 @@ fun ChatDetailScreen(
         orders = orders,
         currentUser = currentUser,
         negotiations = negotiations,
+        mediaTransfers = mediaTransfers,
         onSendMessage = onSendMessage,
+        onRetryMessageSend = onRetryMessageSend,
+        onCancelMediaUpload = onCancelMediaUpload,
+        onDownloadMedia = onDownloadMedia,
         onToggleReaction = onToggleReaction,
         onStartCall = onStartCall,
+        onStartGroupCall = onStartGroupCall,
         onUpdateGroupMembers = onUpdateGroupMembers,
         onUpdateGroupDetails = onUpdateGroupDetails,
         onOrderClick = onOrderClick,
@@ -2031,7 +160,16 @@ fun ChatDetailScreen(
         friendRequests = friendRequests,
         preferredCurrency = preferredCurrency,
         defaultRegion = defaultRegion,
+        gifts = gifts,
+        onSendGiftClick = onSendGiftClick,
+        onOpenGift = onOpenGift,
+        onTogglePin = onTogglePin,
+        onSendFriendRequest = onSendFriendRequest,
+        onLoadContactDetails = onLoadContactDetails,
         onOpenConversation = onOpenConversation,
+        onEditMessage = onEditMessage,
+        onDeleteMessage = onDeleteMessage,
+        onForwardMessage = onForwardMessage,
         onBack = onBack,
         modifier = modifier
     )
@@ -2045,10 +183,15 @@ fun ChatDetailScreenContent(
     products: List<ProductEntity> = emptyList(),
     orders: List<OrderEntity> = emptyList(),
     currentUser: UserEntity? = null,
-    negotiations: List<com.example.data.local.entity.NegotiationEntity> = emptyList(),
+    negotiations: List<NegotiationEntity> = emptyList(),
+    mediaTransfers: Map<String, com.example.util.MediaTransferState> = emptyMap(),
     onSendMessage: (text: String, mediaUrl: String, mediaType: String) -> Unit,
+    onRetryMessageSend: (messageId: String) -> Unit = {},
+    onCancelMediaUpload: (messageId: String) -> Unit = {},
+    onDownloadMedia: (messageId: String, mediaUrl: String, mediaType: String, fileName: String?) -> Unit = { _, _, _, _ -> },
     onToggleReaction: (messageId: String, emoji: String) -> Unit = { _, _ -> },
     onStartCall: (String, String, Boolean) -> Unit,
+    onStartGroupCall: (conversationId: String, groupTitle: String, memberPhones: List<String>, isVideo: Boolean) -> Unit = { _, _, _, _ -> },
     onUpdateGroupMembers: (conversationId: String, memberIds: String, adminIds: String, count: Int) -> Unit = { _, _, _, _ -> },
     onUpdateGroupDetails: (conversationId: String, title: String, description: String) -> Unit = { _, _, _ -> },
     onOrderClick: (OrderEntity) -> Unit = {},
@@ -2058,7 +201,7 @@ fun ChatDetailScreenContent(
     onUpdateNegotiationStatus: (negotiationId: String, status: String) -> Unit = { _, _ -> },
     onOrderNow: (ProductEntity) -> Unit = {},
     onPlaceOrder: (ProductEntity, Int, String, String, String) -> Unit = { _, _, _, _, _ -> },
-    onCheckCheckoutReadiness: (suspend () -> com.example.data.PaymentGatewayHealth)? = null,
+    onCheckCheckoutReadiness: (suspend () -> PaymentGatewayHealth)? = null,
     onVerifyAndSubmitOrder: (suspend (
         ProductEntity,
         Int,
@@ -2072,19 +215,83 @@ fun ChatDetailScreenContent(
     ) -> Result<String>)? = null,
     onUpdateWallpaper: (color: String, pattern: String) -> Unit = { _, _ -> },
     mediaAutoDownload: String = LocalMediaAutoDownloadPolicy.current,
+    enterToSend: Boolean = LocalEnterToSendPolicy.current,
+    hapticsEnabled: Boolean = LocalHapticsEnabled.current,
     allConversations: List<ConversationEntity> = emptyList(),
     friendRequests: List<FriendRequestEntity> = emptyList(),
     preferredCurrency: String = "BIF",
     defaultRegion: String = "Bujumbura",
+    gifts: List<GiftEntity> = emptyList(),
+    onSendGiftClick: ((GiftRecipientTarget) -> Unit)? = null,
+    onOpenGift: (GiftEntity) -> Unit = {},
+    onTogglePin: (() -> Unit)? = null,
+    onSendFriendRequest: ((phone: String, name: String) -> Unit)? = null,
+    onLoadContactDetails: (suspend (participantId: String, phone: String) -> YagaRepository.ContactProfileDetails)? = null,
     onOpenConversation: (String) -> Unit = {},
+    onEditMessage: (messageId: String, newText: String) -> Unit = { _, _ -> },
+    onDeleteMessage: (messageId: String) -> Unit = {},
+    onForwardMessage: (targetConversationId: String, text: String, mediaUrl: String, mediaType: String) -> Unit = { _, _, _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var textInput by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    val coroutineScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
+    val currentUserId = currentUser?.userId ?: "usr_self_101"
+    val convIdKey = conversation?.conversationId?.takeIf { it.isNotBlank() } ?: "default_conv"
+
+    val chatPrefs = remember(context) {
+        context.getSharedPreferences("yaga_chat_prefs", Context.MODE_PRIVATE)
+    }
+    val contactPrefs = remember(context) {
+        context.getSharedPreferences("yaga_contact_prefs", Context.MODE_PRIVATE)
+    }
+
+    // Per-chat Draft Persistence
+    var textInput by remember(convIdKey) {
+        mutableStateOf(chatPrefs.getString("draft_$convIdKey", "") ?: "")
+    }
+    var showQuickReplies by remember {
+        mutableStateOf(chatPrefs.getBoolean("show_quick_replies", true))
+    }
+
+    // Per-chat Pinned & Starred Messages
+    var pinnedMessageId by remember(convIdKey) {
+        mutableStateOf(chatPrefs.getString("pinned_msg_id_$convIdKey", null))
+    }
+    var starredMessageIds by remember(convIdKey) {
+        mutableStateOf(chatPrefs.getStringSet("starred_msgs_$convIdKey", emptySet())?.toSet() ?: emptySet())
+    }
+
+    // Active Message Interactions
+    var replyingToMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var editingMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var messageToForward by remember { mutableStateOf<MessageEntity?>(null) }
+    var messageToDelete by remember { mutableStateOf<MessageEntity?>(null) }
+    var selectedReactionMessageId by remember { mutableStateOf<String?>(null) }
+    var highlightedPulseMsgId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(highlightedPulseMsgId) {
+        if (highlightedPulseMsgId != null) {
+            delay(1400L)
+            highlightedPulseMsgId = null
+        }
+    }
+
+    // Typing Broadcast + Draft Sync
     var lastSentTypingState by remember { mutableStateOf(false) }
-    LaunchedEffect(textInput) {
-        if (textInput.isNotEmpty()) {
+    LaunchedEffect(convIdKey, textInput, editingMessage) {
+        if (editingMessage == null) {
+            if (textInput.isBlank()) {
+                chatPrefs.edit().remove("draft_$convIdKey").apply()
+            } else {
+                chatPrefs.edit().putString("draft_$convIdKey", textInput).apply()
+            }
+        }
+        if (textInput.isNotEmpty() && editingMessage == null) {
             if (!lastSentTypingState) {
                 lastSentTypingState = true
                 onTypingStatusChanged(true)
@@ -2094,65 +301,204 @@ fun ChatDetailScreenContent(
                 lastSentTypingState = false
                 onTypingStatusChanged(false)
             }
-        } else {
-            if (lastSentTypingState) {
-                lastSentTypingState = false
-                onTypingStatusChanged(false)
-            }
+        } else if (lastSentTypingState) {
+            lastSentTypingState = false
+            onTypingStatusChanged(false)
         }
     }
+
+    // Sheets, Pickers, & Sub-Screens
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var previewVideoUrl by remember { mutableStateOf<String?>(null) }
     var documentToPreview by remember { mutableStateOf<MessageEntity?>(null) }
+    var pendingMediaUpload by remember { mutableStateOf<PendingMediaUpload?>(null) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showEmojiPicker by remember { mutableStateOf(false) }
     var showProductPickerModal by remember { mutableStateOf(false) }
     var showLocationPickerDialog by remember { mutableStateOf(false) }
     var showContactPickerDialog by remember { mutableStateOf(false) }
     var productForQuickOrder by remember { mutableStateOf<ProductEntity?>(null) }
-    var negotiationForCheckout by remember { mutableStateOf<Pair<ProductEntity, com.example.data.local.entity.NegotiationEntity>?>(null) }
+    var negotiationForCheckout by remember { mutableStateOf<Pair<ProductEntity, NegotiationEntity>?>(null) }
     var showWallpaperPicker by remember { mutableStateOf(false) }
     var showContactInfoScreen by remember { mutableStateOf(false) }
     var showGroupInfoScreen by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var isSearchingChat by remember { mutableStateOf(false) }
+    var chatSearchQuery by remember { mutableStateOf("") }
+    var activeMatchCursor by remember { mutableIntStateOf(0) }
+    var showClearChatConfirmation by remember { mutableStateOf(false) }
+    var showStarredMessagesDialog by remember { mutableStateOf(false) }
+
     var selectedBgColor by remember(currentUser?.chatWallpaperColor) {
-        val colorStr = currentUser?.chatWallpaperColor ?: "0xFFE5DDD5"
+        val colorStr = currentUser?.chatWallpaperColor ?: "0xFFEFEAE2"
         try {
             mutableStateOf(Color(android.graphics.Color.parseColor(colorStr.replace("0x", "#"))))
-        } catch (e: Exception) {
-            mutableStateOf(Color(0xFFE5DDD5))
+        } catch (_: Exception) {
+            mutableStateOf(Color(0xFFEFEAE2))
         }
     }
     var selectedPattern by remember(currentUser?.chatWallpaperPattern) {
         mutableStateOf(currentUser?.chatWallpaperPattern ?: "None")
     }
-    var showMenu by remember { mutableStateOf(false) }
-    var isSearchingChat by remember { mutableStateOf(false) }
-    var chatSearchQuery by remember { mutableStateOf("") }
-    var showClearChatConfirmation by remember { mutableStateOf(false) }
-    var selectedReactionMessageId by remember { mutableStateOf<String?>(null) }
 
-    // Voice Note Recording state & MediaRecorder
+    val blockPrefKey = conversation?.conversationId?.takeIf { it.isNotBlank() }
+        ?: conversation?.participantId?.takeIf { it.isNotBlank() }
+        ?: "default_contact"
+    var isContactBlocked by remember(blockPrefKey, showContactInfoScreen) {
+        mutableStateOf(contactPrefs.getBoolean("blocked_$blockPrefKey", false))
+    }
+    var isContactMuted by remember(blockPrefKey, showContactInfoScreen) {
+        mutableStateOf(contactPrefs.getBoolean("muted_$blockPrefKey", false))
+    }
+
+    // Voice Note Recording State & MediaRecorder
     var isRecordingVoiceNote by remember { mutableStateOf(false) }
+    var isRecordingPaused by remember { mutableStateOf(false) }
     var voiceTimerSeconds by remember { mutableIntStateOf(0) }
+    var voiceAmplitudes by remember { mutableStateOf<List<Float>>(emptyList()) }
     var currentRecordedFile by remember { mutableStateOf<File?>(null) }
     var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
 
-    val context = LocalContext.current
-    val listState = rememberLazyListState()
+    val isGroup = conversation?.isGroup == true
+    val callTargetName = remember(conversation, isGroup) {
+        if (isGroup) conversation?.groupTitle?.ifBlank { conversation?.participantName } ?: "Group Chat"
+        else conversation?.participantName ?: "Chat"
+    }
+
+    val groupMentionCandidates = remember(conversation, allConversations, isGroup) {
+        if (!isGroup) emptyList()
+        else {
+            val memberIds = conversation?.memberIds?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
+            memberIds.map { id -> resolveGroupSenderName(id, conversation, allConversations) }.distinct()
+        }
+    }
+
+    // Pending Gift Banner for 1-on-1 recipient
+    val pendingGiftForChat = remember(gifts, conversation, isGroup, currentUserId) {
+        if (isGroup || conversation == null) null
+        else {
+            val convPhoneDigits = conversation.participantPhone.filter { it.isDigit() }.takeLast(8)
+            gifts.firstOrNull { g ->
+                g.status == "PENDING_RECIPIENT" &&
+                    g.recipientId == currentUserId &&
+                    (g.senderId == conversation.participantId ||
+                        (convPhoneDigits.isNotEmpty() && g.senderPhone.filter { it.isDigit() }.takeLast(8) == convPhoneDigits))
+            }
+        }
+    }
+
+    // Grouped Entries (always keep full timeline, highlight matches when searching)
+    val groupedEntries = remember(messages) {
+        val dayKeyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val entries = mutableListOf<Any>()
+        var lastDayKey = ""
+        messages.forEach { msg ->
+            val dayKey = dayKeyFormat.format(Date(msg.timestamp))
+            if (dayKey != lastDayKey) {
+                lastDayKey = dayKey
+                entries.add(formatChatDateHeader(msg.timestamp))
+            }
+            entries.add(msg)
+        }
+        entries
+    }
+
+    val lazyIndexByMessageId = remember(groupedEntries) {
+        val map = HashMap<String, Int>(groupedEntries.size)
+        groupedEntries.forEachIndexed { idx, entry ->
+            if (entry is MessageEntity) {
+                map[entry.messageId] = idx
+            }
+        }
+        map
+    }
+
+    val matchedMessageIds = remember(messages, isSearchingChat, chatSearchQuery) {
+        if (!isSearchingChat || chatSearchQuery.isBlank()) emptyList()
+        else messages.filter { it.text.contains(chatSearchQuery.trim(), ignoreCase = true) }.map { it.messageId }
+    }
+
+    LaunchedEffect(matchedMessageIds.size, chatSearchQuery) {
+        activeMatchCursor = if (matchedMessageIds.isNotEmpty()) matchedMessageIds.lastIndex else 0
+    }
+
+    val activeSearchMatchId = matchedMessageIds.getOrNull(activeMatchCursor)
+
+    LaunchedEffect(activeSearchMatchId, lazyIndexByMessageId) {
+        if (activeSearchMatchId != null) {
+            val targetIdx = lazyIndexByMessageId[activeSearchMatchId]
+            if (targetIdx != null) {
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
+
+    // Near-bottom detection & unread badge while scrolled up
+    val isNearBottom by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total == 0 || lastVisible >= (total - 2).coerceAtLeast(0)
+        }
+    }
+
+    var previousMessageCount by remember(convIdKey) { mutableIntStateOf(0) }
+    var unseenNewCount by remember(convIdKey) { mutableIntStateOf(0) }
+
+    LaunchedEffect(isNearBottom) {
+        if (isNearBottom) unseenNewCount = 0
+    }
+
+    LaunchedEffect(convIdKey, messages.size) {
+        if (messages.isEmpty()) {
+            previousMessageCount = 0
+            unseenNewCount = 0
+            return@LaunchedEffect
+        }
+        val latest = messages.lastOrNull()
+        val isFirstBatch = previousMessageCount == 0
+        val addedCount = (messages.size - previousMessageCount).coerceAtLeast(0)
+        previousMessageCount = messages.size
+
+        if (isFirstBatch || isNearBottom || latest?.isOutgoing == true || latest?.senderId == currentUserId) {
+            val targetIndex = (groupedEntries.size - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(targetIndex)
+            unseenNewCount = 0
+        } else if (addedCount > 0 && latest != null && !latest.isOutgoing) {
+            unseenNewCount += addedCount
+        }
+    }
+
+    val jumpToMessage: (String) -> Unit = { msgId ->
+        val idx = lazyIndexByMessageId[msgId]
+        if (idx != null) {
+            coroutineScope.launch {
+                listState.animateScrollToItem(idx)
+                highlightedPulseMsgId = msgId
+            }
+        }
+    }
 
     BackHandler(
         enabled = showContactInfoScreen || showGroupInfoScreen || showWallpaperPicker ||
             showProductPickerModal || showLocationPickerDialog || showContactPickerDialog ||
             documentToPreview != null || previewImageUrl != null || previewVideoUrl != null ||
+            pendingMediaUpload != null || messageToForward != null || messageToDelete != null ||
             selectedReactionMessageId != null || showClearChatConfirmation ||
-            isSearchingChat || showEmojiPicker || showAttachmentSheet
+            showStarredMessagesDialog || isSearchingChat || showEmojiPicker ||
+            showAttachmentSheet || replyingToMessage != null || editingMessage != null
     ) {
         when {
             previewImageUrl != null -> previewImageUrl = null
             previewVideoUrl != null -> previewVideoUrl = null
             documentToPreview != null -> documentToPreview = null
+            pendingMediaUpload != null -> pendingMediaUpload = null
+            messageToForward != null -> messageToForward = null
+            messageToDelete != null -> messageToDelete = null
             selectedReactionMessageId != null -> selectedReactionMessageId = null
             showClearChatConfirmation -> showClearChatConfirmation = false
+            showStarredMessagesDialog -> showStarredMessagesDialog = false
             showWallpaperPicker -> showWallpaperPicker = false
             showProductPickerModal -> showProductPickerModal = false
             showLocationPickerDialog -> showLocationPickerDialog = false
@@ -2165,6 +511,11 @@ fun ChatDetailScreenContent(
             }
             showEmojiPicker -> showEmojiPicker = false
             showAttachmentSheet -> showAttachmentSheet = false
+            editingMessage != null -> {
+                editingMessage = null
+                textInput = chatPrefs.getString("draft_$convIdKey", "") ?: ""
+            }
+            replyingToMessage != null -> replyingToMessage = null
         }
     }
 
@@ -2174,10 +525,10 @@ fun ChatDetailScreenContent(
     ) { uri: Uri? ->
         uri?.let {
             val result = copyUriToLocalStorage(context, it, "img")
-            if (result != null) {
-                onSendMessage("Photo: ${result.first}", result.second, "IMAGE")
+            pendingMediaUpload = if (result != null) {
+                PendingMediaUpload(mediaUrl = result.second, mediaType = "IMAGE", defaultTitle = "Photo: ${result.first}")
             } else {
-                onSendMessage("Photo", it.toString(), "IMAGE")
+                PendingMediaUpload(mediaUrl = it.toString(), mediaType = "IMAGE", defaultTitle = "Photo")
             }
         }
     }
@@ -2187,10 +538,10 @@ fun ChatDetailScreenContent(
     ) { uri: Uri? ->
         uri?.let {
             val result = copyUriToLocalStorage(context, it, "vid")
-            if (result != null) {
-                onSendMessage("📹 Video: ${result.first}", result.second, "VIDEO")
+            pendingMediaUpload = if (result != null) {
+                PendingMediaUpload(mediaUrl = result.second, mediaType = "VIDEO", defaultTitle = "📹 Video: ${result.first}")
             } else {
-                onSendMessage("📹 Video", it.toString(), "VIDEO")
+                PendingMediaUpload(mediaUrl = it.toString(), mediaType = "VIDEO", defaultTitle = "📹 Video")
             }
         }
     }
@@ -2218,7 +569,7 @@ fun ChatDetailScreenContent(
                 FileOutputStream(file).use { out ->
                     it.compress(Bitmap.CompressFormat.JPEG, 92, out)
                 }
-                onSendMessage("Photo", file.absolutePath, "IMAGE")
+                pendingMediaUpload = PendingMediaUpload(mediaUrl = file.absolutePath, mediaType = "IMAGE", defaultTitle = "Photo")
             } catch (e: Exception) {
                 Log.e("ChatDetailScreen", "Error saving camera photo: ${e.message}")
             }
@@ -2253,10 +604,12 @@ fun ChatDetailScreenContent(
         }
     }
 
-    // Timer effect and MediaRecorder for voice note recording
+    // Voice Recording Lifecycle + Live Amplitude Sampling
     LaunchedEffect(isRecordingVoiceNote) {
         if (isRecordingVoiceNote) {
+            isRecordingPaused = false
             voiceTimerSeconds = 0
+            voiceAmplitudes = emptyList()
             val file = File(context.cacheDir, "vn_rec_${System.currentTimeMillis()}.m4a")
             currentRecordedFile = file
             try {
@@ -2276,262 +629,230 @@ fun ChatDetailScreenContent(
             } catch (e: Exception) {
                 Log.e("ChatDetailScreen", "MediaRecorder setup: ${e.message}")
             }
+            var elapsedMs = 0L
             while (isRecordingVoiceNote) {
-                delay(1000L)
-                voiceTimerSeconds++
+                delay(125L)
+                if (!isRecordingPaused) {
+                    elapsedMs += 125L
+                    voiceTimerSeconds = (elapsedMs / 1000L).toInt()
+                    val rawAmp = try {
+                        mediaRecorder?.maxAmplitude ?: 0
+                    } catch (_: Exception) {
+                        0
+                    }
+                    val normalized = if (rawAmp > 0) {
+                        (rawAmp / 18000f).coerceIn(0.18f, 1.0f)
+                    } else {
+                        0.22f + (((elapsedMs / 125L) % 4) * 0.08f)
+                    }
+                    voiceAmplitudes = (voiceAmplitudes + normalized).takeLast(24)
+                }
             }
         } else {
             try {
                 mediaRecorder?.stop()
                 mediaRecorder?.release()
                 mediaRecorder = null
-            } catch (e: Exception) {
-                // ignore
+            } catch (_: Exception) {
             }
         }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    val sendComposedText: (String) -> Unit = { rawBody ->
+        val trimmed = rawBody.trim()
+        if (trimmed.isNotEmpty()) {
+            val activeEdit = editingMessage
+            if (activeEdit != null) {
+                val originalParsed = parseChatMessage(activeEdit.text)
+                val updatedPayload = if (originalParsed.quotedSender != null && originalParsed.quotedExcerpt != null) {
+                    markTextAsEdited(encodeQuotedReply(originalParsed.quotedSender, originalParsed.quotedExcerpt, trimmed))
+                } else {
+                    markTextAsEdited(trimmed)
+                }
+                onEditMessage(activeEdit.messageId, updatedPayload)
+                editingMessage = null
+                textInput = chatPrefs.getString("draft_$convIdKey", "") ?: ""
+            } else {
+                val activeReply = replyingToMessage
+                val payload = if (activeReply != null) {
+                    val replySender = if (activeReply.isOutgoing || activeReply.senderId == currentUserId) {
+                        "You"
+                    } else if (isGroup) {
+                        resolveGroupSenderName(activeReply.senderId, conversation, allConversations)
+                    } else {
+                        callTargetName
+                    }
+                    encodeQuotedReply(replySender, summarizeMessageForQuote(activeReply), trimmed)
+                } else {
+                    trimmed
+                }
+                onSendMessage(payload, "", "NONE")
+                replyingToMessage = null
+                textInput = ""
+                chatPrefs.edit().remove("draft_$convIdKey").apply()
+            }
+            showEmojiPicker = false
         }
     }
 
-    val isGroup = conversation?.isGroup == true
-    val callTargetName = remember(conversation, isGroup) {
-        if (isGroup) conversation?.groupTitle?.ifBlank { conversation?.participantName } ?: "Group Chat"
-        else conversation?.participantName ?: "Chat"
+    val isSellerContact = remember(products, conversation, isGroup, callTargetName) {
+        !isGroup && conversation != null && products.any { prod ->
+            (conversation.participantId.isNotBlank() && prod.sellerId == conversation.participantId) ||
+                (prod.sellerName.isNotBlank() && prod.sellerName.equals(callTargetName, ignoreCase = true))
+        }
+    }
+    val isVerifiedFriend = remember(friendRequests, conversation, isGroup) {
+        if (isGroup || conversation == null) false
+        else {
+            val phoneTail = conversation.participantPhone.filter { it.isDigit() }.takeLast(8)
+            friendRequests.any { req ->
+                req.status == "ACCEPTED" && (
+                    (conversation.participantId.isNotBlank() && req.senderId == conversation.participantId) ||
+                        (phoneTail.isNotEmpty() && (
+                            req.senderPhone.filter { it.isDigit() }.takeLast(8) == phoneTail ||
+                                req.recipientPhone.filter { it.isDigit() }.takeLast(8) == phoneTail
+                            ))
+                    )
+            }
+        }
+    }
+    val groupMembersPreview = remember(groupMentionCandidates, isGroup) {
+        if (!isGroup || groupMentionCandidates.isEmpty()) ""
+        else groupMentionCandidates.take(3).joinToString(", ")
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("chat_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
+            ChatDetailHeaderBar(
+                conversation = conversation,
+                chatTitle = callTargetName,
+                isGroup = isGroup,
+                isMuted = isContactMuted,
+                isBlocked = isContactBlocked,
+                isSellerContact = isSellerContact,
+                isVerifiedFriend = isVerifiedFriend,
+                groupMembersPreview = groupMembersPreview,
+                onBack = onBack,
+                onHeaderClick = {
+                    if (isGroup) showGroupInfoScreen = true else showContactInfoScreen = true
                 },
-                title = {
-                    val statusText = remember(conversation?.isOnline, conversation?.lastSeenTimestamp, conversation?.isTyping, isGroup, conversation?.memberCount) {
-                        if (conversation?.isTyping == true) {
-                            "typing..."
-                        } else if (isGroup) {
-                            "${conversation?.memberCount ?: 1} members"
+                onVoiceCall = {
+                    if (conversation != null) {
+                        if (isGroup) {
+                            val phones = conversation.memberIds.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                            onStartGroupCall(conversation.conversationId, callTargetName, phones, false)
                         } else {
-                            com.example.util.TimeUtils.formatLastSeenStatus(
-                                conversation?.isOnline == true,
-                                conversation?.lastSeenTimestamp ?: 0L
-                            )
+                            onStartCall(callTargetName, conversation.participantPhone, false)
                         }
                     }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (isGroup) showGroupInfoScreen = true
-                                else showContactInfoScreen = true
+                },
+                onVideoCall = {
+                    if (conversation != null) {
+                        if (isGroup) {
+                            val phones = conversation.memberIds.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                            onStartGroupCall(conversation.conversationId, callTargetName, phones, true)
+                        } else {
+                            onStartCall(callTargetName, conversation.participantPhone, true)
+                        }
+                    }
+                },
+                onOpenMenu = { showMenu = !showMenu },
+                overflowMenuContent = {
+                    ChatMoreOptionsMenu(
+                        expanded = showMenu,
+                        onDismiss = { showMenu = false },
+                        isGroup = isGroup,
+                        conversation = conversation,
+                        chatTitle = callTargetName,
+                        starredCount = starredMessageIds.size,
+                        isPinnedChat = conversation?.isPinned == true,
+                        isMuted = isContactMuted,
+                        isBlocked = isContactBlocked,
+                        showQuickReplies = showQuickReplies,
+                        selectedWallpaperColor = selectedBgColor,
+                        selectedWallpaperPattern = selectedPattern,
+                        canSendGift = !isGroup && conversation != null && onSendGiftClick != null && conversation.participantId.isNotBlank(),
+                        onViewInfo = {
+                            if (isGroup) showGroupInfoScreen = true else showContactInfoScreen = true
+                        },
+                        onSearchChat = {
+                            isSearchingChat = !isSearchingChat
+                            if (!isSearchingChat) chatSearchQuery = ""
+                        },
+                        onOpenStarred = { showStarredMessagesDialog = true },
+                        onTogglePinChat = onTogglePin,
+                        onShareProduct = { showProductPickerModal = true },
+                        onSendGift = {
+                            if (conversation != null && onSendGiftClick != null) {
+                                onSendGiftClick(
+                                    GiftRecipientTarget(
+                                        userId = conversation.participantId,
+                                        name = conversation.participantName,
+                                        phone = conversation.participantPhone,
+                                        avatarUrl = conversation.participantAvatar
+                                    )
+                                )
                             }
-                            .padding(vertical = 4.dp)
-                            .testTag("chat_header_contact_info_trigger")
-                    ) {
-                        Box {
-                            if (isGroup) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = EmeraldContainer,
-                                    modifier = Modifier.size(38.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.Groups, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(22.dp))
+                        },
+                        onOpenWallpaper = { showWallpaperPicker = true },
+                        onToggleMute = {
+                            val next = !isContactMuted
+                            isContactMuted = next
+                            contactPrefs.edit().putBoolean("muted_$blockPrefKey", next).apply()
+                            Toast.makeText(
+                                context,
+                                if (next) "Notifications muted for $callTargetName" else "Notifications unmuted",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        onToggleQuickReplies = {
+                            val next = !showQuickReplies
+                            showQuickReplies = next
+                            chatPrefs.edit().putBoolean("show_quick_replies", next).apply()
+                        },
+                        onCopyTranscript = {
+                            val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                            val transcript = if (messages.isEmpty()) {
+                                "No messages in conversation with $callTargetName."
+                            } else {
+                                buildString {
+                                    append("Yaga Chat — $callTargetName\n")
+                                    append("────────────────────\n")
+                                    messages.takeLast(50).forEach { msg ->
+                                        val who = if (msg.isOutgoing || msg.senderId == currentUserId) "You" else if (isGroup) {
+                                            resolveGroupSenderName(msg.senderId, conversation, allConversations)
+                                        } else {
+                                            callTargetName
+                                        }
+                                        append("[${timeFmt.format(Date(msg.timestamp))}] $who: ${summarizeMessageForQuote(msg)}\n")
                                     }
                                 }
-                            } else {
-                                UserAvatar(
-                                    name = callTargetName,
-                                    avatarUrl = conversation?.participantAvatar,
-                                    size = 38.dp,
-                                    testTag = "chat_header_avatar"
-                                )
                             }
-                            if (!isGroup && conversation?.isOnline == true) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(13.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .padding(2.dp)
-                                        .clip(CircleShape)
-                                        .background(OnlineGreen)
-                                        .align(Alignment.BottomEnd)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Column {
-                            Text(
-                                text = callTargetName,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!isGroup && conversation?.isOnline == true && conversation?.isTyping != true) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF86EFAC))
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                }
-                                Text(
-                                    text = statusText,
-                                    color = if (conversation?.isTyping == true) GoldLight else if (conversation?.isOnline == true) Color(0xFF86EFAC) else Color.White.copy(0.85f),
-                                    fontWeight = if (conversation?.isOnline == true) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            if (conversation != null) {
-                                onStartCall(callTargetName, conversation.participantPhone, false)
-                            }
+                            clipboardManager.setText(AnnotatedString(transcript))
+                            Toast.makeText(context, "Conversation transcript copied", Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.testTag("chat_voice_call_button")
-                    ) {
-                        Icon(Icons.Default.Phone, contentDescription = "Voice Call", tint = Color.White)
-                    }
-                    IconButton(
-                        onClick = {
-                            if (conversation != null) {
-                                onStartCall(callTargetName, conversation.participantPhone, true)
-                            }
+                        onToggleBlock = {
+                            val next = !isContactBlocked
+                            isContactBlocked = next
+                            contactPrefs.edit().putBoolean("blocked_$blockPrefKey", next).apply()
+                            Toast.makeText(
+                                context,
+                                if (next) "$callTargetName blocked" else "$callTargetName unblocked",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         },
-                        modifier = Modifier.testTag("chat_video_call_button")
-                    ) {
-                        Icon(Icons.Default.Videocam, contentDescription = "Video Call", tint = Color.White)
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { showMenu = !showMenu },
-                            modifier = Modifier.testTag("chat_more_options_button")
-                        ) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = Color.White)
-                        }
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(if (isGroup) "Group Info" else "View Contact") },
-                                onClick = {
-                                    showMenu = false
-                                    if (isGroup) showGroupInfoScreen = true else showContactInfoScreen = true
-                                },
-                                leadingIcon = {
-                                    Icon(if (isGroup) Icons.Default.Groups else Icons.Default.Person, contentDescription = null)
-                                },
-                                modifier = Modifier.testTag("chat_menu_info_item")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Search Chat") },
-                                onClick = {
-                                    showMenu = false
-                                    isSearchingChat = !isSearchingChat
-                                    if (!isSearchingChat) chatSearchQuery = ""
-                                },
-                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                modifier = Modifier.testTag("search_chat_menu_item")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Share Isoko Product") },
-                                onClick = {
-                                    showMenu = false
-                                    showProductPickerModal = true
-                                },
-                                leadingIcon = { Icon(Icons.Default.Storefront, contentDescription = null) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Chat Wallpaper") },
-                                onClick = {
-                                    showMenu = false
-                                    showWallpaperPicker = true
-                                },
-                                leadingIcon = { Icon(Icons.Default.Wallpaper, contentDescription = null) },
-                                modifier = Modifier.testTag("chat_wallpaper_menu_item")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Clear Chat") },
-                                onClick = {
-                                    showMenu = false
-                                    showClearChatConfirmation = true
-                                },
-                                leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
-                                modifier = Modifier.testTag("clear_chat_menu_item")
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = EmeraldPrimary)
+                        onClearChat = { showClearChatConfirmation = true }
+                    )
+                }
             )
         },
         modifier = modifier
     ) { innerPadding ->
-        if (showClearChatConfirmation) {
-            AlertDialog(
-                onDismissRequest = { showClearChatConfirmation = false },
-                modifier = Modifier.testTag("clear_chat_dialog"),
-                icon = { Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = Color.Red, modifier = Modifier.size(36.dp)) },
-                title = { Text("Clear Chat Messages?", fontWeight = FontWeight.Bold) },
-                text = { Text("Are you sure you want to clear all messages in this conversation? This action cannot be undone.") },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showClearChatConfirmation = false
-                            onClearChat()
-                            Toast.makeText(context, "Chat history cleared", Toast.LENGTH_SHORT).show()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
-                        modifier = Modifier.testTag("confirm_clear_chat_button")
-                    ) {
-                        Text("Clear", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showClearChatConfirmation = false },
-                        modifier = Modifier.testTag("cancel_clear_chat_button")
-                    ) {
-                        Text("Cancel")
-                    }
-                }
-            )
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Render Custom Chat Background Color & Pattern
             ChatPatternBackground(
                 bgColor = selectedBgColor,
                 pattern = selectedPattern,
@@ -2543,418 +864,47 @@ fun ChatDetailScreenContent(
                     .fillMaxSize()
                     .imePadding()
             ) {
-                // Specialized Shop / Inquiry / Order Bargaining Header (underscore-safe productId & buyerId matching)
-                val matchedOrderForChat = remember(conversation, orders) {
-                    val id = conversation?.conversationId ?: ""
-                    if (id.startsWith("conv_order_")) {
-                        val rest = id.removePrefix("conv_order_")
-                        orders.find { order ->
-                            rest == order.orderId ||
-                                rest.startsWith("${order.orderId}_") ||
-                                (order.productId.isNotBlank() && (rest == order.productId || rest.startsWith("${order.productId}_")))
-                        }
-                    } else null
+                // Collapsible Isoko Inquiry Bargaining / Order Tracking Header
+                ChatOrderAndInquiryHeader(
+                    conversation = conversation,
+                    products = products,
+                    orders = orders,
+                    negotiations = negotiations,
+                    currentUser = currentUser,
+                    preferredCurrency = preferredCurrency,
+                    onOrderClick = onOrderClick,
+                    onProposeBid = onProposeBid,
+                    onUpdateNegotiationStatus = onUpdateNegotiationStatus,
+                    onOpenCheckoutForNegotiation = { prod, neg ->
+                        negotiationForCheckout = Pair(prod, neg)
+                    },
+                    onSendMessage = onSendMessage
+                )
+
+                // Pending Gift Banner
+                if (pendingGiftForChat != null) {
+                    PendingGiftBanner(
+                        gift = pendingGiftForChat,
+                        onOpenGift = onOpenGift
+                    )
                 }
 
-                val associatedProduct = remember(conversation, products, matchedOrderForChat) {
-                    val id = conversation?.conversationId ?: ""
-                    val convRest = when {
-                        id.startsWith("shop_inquiry_") -> id.removePrefix("shop_inquiry_")
-                        id.startsWith("conv_order_") -> id.removePrefix("conv_order_")
-                        else -> ""
-                    }
-                    if (convRest.isNotEmpty()) {
-                        products
-                            .filter { convRest == it.productId || convRest.startsWith("${it.productId}_") }
-                            .maxByOrNull { it.productId.length }
-                            ?: matchedOrderForChat?.let { ord -> products.find { it.productId == ord.productId } }
-                    } else null
+                // Pinned Message Banner
+                val pinnedMessage = remember(messages, pinnedMessageId) {
+                    pinnedMessageId?.let { id -> messages.firstOrNull { it.messageId == id } }
+                }
+                if (pinnedMessage != null) {
+                    PinnedMessageBanner(
+                        pinnedMessage = pinnedMessage,
+                        onJumpToPinned = { jumpToMessage(pinnedMessage.messageId) },
+                        onUnpin = {
+                            pinnedMessageId = null
+                            chatPrefs.edit().remove("pinned_msg_id_$convIdKey").apply()
+                        }
+                    )
                 }
 
-                if (matchedOrderForChat != null && associatedProduct == null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOrderClick(matchedOrderForChat) }
-                            .testTag("chat_order_tracking_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.LocalShipping, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = matchedOrderForChat.productTitle,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Order • ${matchedOrderForChat.status} • ${CurrencyFormatter.formatPrice(matchedOrderForChat.productPrice * matchedOrderForChat.quantity, preferredCurrency, "BIF")}",
-                                    fontSize = 11.sp,
-                                    color = EmeraldPrimary
-                                )
-                            }
-                            TextButton(onClick = { onOrderClick(matchedOrderForChat) }) {
-                                Text("Track", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                if (associatedProduct != null) {
-                    val buyerId = remember(conversation, associatedProduct, currentUser, matchedOrderForChat) {
-                        val id = conversation?.conversationId ?: ""
-                        when {
-                            id.startsWith("shop_inquiry_") -> {
-                                id.removePrefix("shop_inquiry_${associatedProduct.productId}_")
-                                    .ifBlank { currentUser?.userId ?: "usr_self_101" }
-                            }
-                            id.startsWith("conv_order_") -> {
-                                matchedOrderForChat?.buyerId?.takeIf { it.isNotBlank() }
-                                    ?: id.removePrefix("conv_order_${associatedProduct.productId}_")
-                                        .takeIf { it.isNotBlank() && it != id }
-                                    ?: currentUser?.userId ?: "usr_self_101"
-                            }
-                            else -> currentUser?.userId ?: "usr_self_101"
-                        }
-                    }
-
-                    val activeNegotiation = remember(negotiations, associatedProduct, buyerId) {
-                        negotiations.find { it.productId == associatedProduct.productId && it.buyerId == buyerId }
-                            ?: negotiations.find { it.productId == associatedProduct.productId }
-                    }
-
-                    val isSeller = remember(currentUser, associatedProduct) {
-                        currentUser?.userId == associatedProduct.sellerId
-                    }
-
-                    var userRole by remember(isSeller) {
-                        mutableStateOf(if (isSeller) "SELLER" else "BUYER")
-                    }
-
-                    val formatProdAmount: (Double) -> String = { amount ->
-                        CurrencyFormatter.formatCompactPrice(
-                            amountBif = CurrencyFormatter.toBif(amount, associatedProduct.currency),
-                            targetCurrency = preferredCurrency
-                        )
-                    }
-
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 3.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            // Header Row with Role Switcher + Order link if present
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Chat,
-                                        contentDescription = null,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Inquiry Bargain • Isoko Shop",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    if (matchedOrderForChat != null) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = EmeraldContainer,
-                                            modifier = Modifier
-                                                .clickable { onOrderClick(matchedOrderForChat) }
-                                                .testTag("chat_order_track_chip")
-                                        ) {
-                                            Text(
-                                                text = "Track Order",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = EmeraldDark,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-
-                                    // Role Badge / Switcher (Seller-only toggle)
-                                    if (isSeller) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (userRole == "BUYER") Color(0xFFEFF6FF) else Color(0xFFFEF3C7),
-                                            modifier = Modifier
-                                                .clickable {
-                                                    userRole = if (userRole == "BUYER") "SELLER" else "BUYER"
-                                                }
-                                                .testTag("inquiry_role_switcher")
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.SwapHoriz,
-                                                    contentDescription = "Switch Role",
-                                                    tint = if (userRole == "BUYER") Color(0xFF2563EB) else Color(0xFFD97706),
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = if (userRole == "BUYER") "Buyer" else "Seller",
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                    color = if (userRole == "BUYER") Color(0xFF2563EB) else Color(0xFFB45309)
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color(0xFFEFF6FF),
-                                            modifier = Modifier.testTag("inquiry_role_badge")
-                                        ) {
-                                            Text(
-                                                text = "Buyer",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 10.sp,
-                                                color = Color(0xFF2563EB),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            // Action Area based on active role
-                            if (userRole == "BUYER") {
-                                Column {
-                                    NegotiationView(
-                                        product = associatedProduct,
-                                        currentBid = activeNegotiation?.bidPrice,
-                                        status = activeNegotiation?.status,
-                                        preferredCurrency = preferredCurrency,
-                                        onBidProposed = { bidPrice ->
-                                            onProposeBid(associatedProduct.productId, bidPrice)
-                                            onSendMessage(
-                                                "🏷️ PROPOSAL: I would like to negotiate a discount for '${associatedProduct.title}'. Can we do ${formatProdAmount(bidPrice)} instead of ${formatProdAmount(associatedProduct.price)}? 😊",
-                                                "",
-                                                ""
-                                            )
-                                        }
-                                    )
-
-                                    if (activeNegotiation?.status == "ACCEPTED") {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Button(
-                                            onClick = {
-                                                negotiationForCheckout = Pair(
-                                                    associatedProduct.copy(price = activeNegotiation.bidPrice),
-                                                    activeNegotiation
-                                                )
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("finalize_checkout_button")
-                                        ) {
-                                            Icon(Icons.Default.ShoppingBag, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Finalize Order & Checkout (${formatProdAmount(activeNegotiation.bidPrice)})", fontWeight = FontWeight.Bold)
-                                        }
-                                    } else if (activeNegotiation?.status == "ORDER_CONFIRMED") {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = EmeraldContainer,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary)
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "Deal Closed! You purchased this item for ${formatProdAmount(activeNegotiation.bidPrice)}. Shipping is underway! 📦",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = EmeraldDark
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                // SELLER PANEL VIEW
-                                Card(
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.Storefront, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Seller Bargaining Desk", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        }
-                                        Spacer(modifier = Modifier.height(8.dp))
-
-                                        if (activeNegotiation == null) {
-                                            Text(
-                                                text = "Waiting for buyer to send a negotiation offer...",
-                                                fontSize = 11.sp,
-                                                fontStyle = FontStyle.Italic,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        } else {
-                                            when (activeNegotiation.status) {
-                                                "PENDING" -> {
-                                                    Column {
-                                                        Text(
-                                                            text = "Buyer proposed a discounted rate of: ${formatProdAmount(activeNegotiation.bidPrice)} (Original: ${formatProdAmount(associatedProduct.price)})",
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                        Spacer(modifier = Modifier.height(10.dp))
-                                                        Row(
-                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                            modifier = Modifier.fillMaxWidth()
-                                                        ) {
-                                                            Button(
-                                                                onClick = {
-                                                                    onUpdateNegotiationStatus(activeNegotiation.negotiationId, "ACCEPTED")
-                                                                    onSendMessage(
-                                                                        "✅ DISCOUNT APPROVED: Seller agreed to price of ${formatProdAmount(activeNegotiation.bidPrice)}! You can finalize your order below. 🤝",
-                                                                        "",
-                                                                        ""
-                                                                    )
-                                                                },
-                                                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                                                shape = RoundedCornerShape(10.dp),
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .defaultMinSize(minHeight = 48.dp)
-                                                                    .testTag("accept_bid_button")
-                                                            ) {
-                                                                Text("Accept Offer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                                            }
-
-                                                            Button(
-                                                                onClick = {
-                                                                    onUpdateNegotiationStatus(activeNegotiation.negotiationId, "DECLINED")
-                                                                    onSendMessage(
-                                                                        "❌ OFFER COUNTERED: Seller did not accept offer of ${formatProdAmount(activeNegotiation.bidPrice)}. Let's negotiate again.",
-                                                                        "",
-                                                                        ""
-                                                                    )
-                                                                },
-                                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                                                shape = RoundedCornerShape(10.dp),
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .defaultMinSize(minHeight = 48.dp)
-                                                                    .testTag("decline_bid_button")
-                                                            ) {
-                                                                Text("Decline", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                "ACCEPTED" -> {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(8.dp),
-                                                        color = EmeraldContainer,
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                            Text(
-                                                                text = "You accepted the offer of ${formatProdAmount(activeNegotiation.bidPrice)}. Waiting for buyer to checkout.",
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = EmeraldDark
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                "DECLINED" -> {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(8.dp),
-                                                        color = MaterialTheme.colorScheme.errorContainer,
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Icon(Icons.Default.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                            Text(
-                                                                text = "You declined the offer of ${formatProdAmount(activeNegotiation.bidPrice)}. Waiting for buyer to send another offer.",
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = MaterialTheme.colorScheme.onErrorContainer
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                "ORDER_CONFIRMED" -> {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        color = EmeraldContainer,
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                            Text(
-                                                                text = "🎉 Buyer completed checkout at ${formatProdAmount(activeNegotiation.bidPrice)}! Package delivery is scheduled. 📦",
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = EmeraldDark
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
+                // In-Chat Search Bar with Match Stepper
                 if (isSearchingChat) {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
@@ -2965,20 +915,48 @@ fun ChatDetailScreenContent(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             OutlinedTextField(
                                 value = chatSearchQuery,
                                 onValueChange = { chatSearchQuery = it },
-                                placeholder = { Text("Search messages in this chat...", fontSize = 13.sp) },
+                                placeholder = { Text("Find in chat...", fontSize = 13.sp) },
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = EmeraldPrimary) },
+                                trailingIcon = {
+                                    if (chatSearchQuery.isNotBlank()) {
+                                        Text(
+                                            text = if (matchedMessageIds.isEmpty()) "0/0" else "${activeMatchCursor + 1}/${matchedMessageIds.size}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (matchedMessageIds.isEmpty()) MaterialTheme.colorScheme.error else EmeraldPrimary,
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        )
+                                    }
+                                },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("chat_message_search_input")
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            if (matchedMessageIds.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        activeMatchCursor = if (activeMatchCursor > 0) activeMatchCursor - 1 else matchedMessageIds.lastIndex
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous Match", tint = EmeraldPrimary)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        activeMatchCursor = if (activeMatchCursor < matchedMessageIds.lastIndex) activeMatchCursor + 1 else 0
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next Match", tint = EmeraldPrimary)
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     isSearchingChat = false
@@ -2992,534 +970,578 @@ fun ChatDetailScreenContent(
                     }
                 }
 
-                val displayedMessages = remember(messages, isSearchingChat, chatSearchQuery) {
-                    if (!isSearchingChat || chatSearchQuery.isBlank()) {
-                        messages
-                    } else {
-                        messages.filter { it.text.contains(chatSearchQuery, ignoreCase = true) }
-                    }
-                }
-
-                // Messages List
-                if (displayedMessages.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFFFF9C4),
-                            shadowElevation = 1.dp,
-                            modifier = Modifier.padding(24.dp)
+                // Conversation Timeline + Jump-to-Bottom FAB
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    if (messages.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFFFF9C4),
+                                shadowElevation = 1.dp,
+                                modifier = Modifier.padding(24.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.Lock,
-                                    contentDescription = "End-to-end encrypted",
-                                    tint = Color(0xFF8D6E63),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (isSearchingChat && chatSearchQuery.isNotBlank()) {
-                                        "No messages match '$chatSearchQuery'."
-                                    } else {
-                                        "Messages and calls are end-to-end encrypted. Send a message, voice note, or product from Isoko to start chatting!"
-                                    },
-                                    fontSize = 12.sp,
-                                    color = Color(0xFF5D4037)
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    val groupedEntries = remember(displayedMessages) {
-                        val dayKeyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                        val entries = mutableListOf<Any>()
-                        var lastDayKey = ""
-                        displayedMessages.forEach { msg ->
-                            val dayKey = dayKeyFormat.format(Date(msg.timestamp))
-                            if (dayKey != lastDayKey) {
-                                lastDayKey = dayKey
-                                entries.add(formatChatDateHeader(msg.timestamp))
-                            }
-                            entries.add(msg)
-                        }
-                        entries
-                    }
-
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (isSearchingChat && chatSearchQuery.isNotBlank()) {
-                            item(key = "search_matches_header") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                        shadowElevation = 1.dp
-                                    ) {
-                                        Text(
-                                            text = "${displayedMessages.size} MATCHES",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                        )
-                                    }
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = "End-to-end encrypted",
+                                        tint = Color(0xFF8D6E63),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Messages and calls are end-to-end encrypted. Send a message, voice note, or product from Isoko to start chatting!",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF5D4037)
+                                    )
                                 }
                             }
                         }
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            groupedEntries.forEachIndexed { idx, entry ->
+                                when (entry) {
+                                    is String -> {
+                                        item(key = "date_hdr_${idx}_$entry") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                                    shadowElevation = 1.dp
+                                                ) {
+                                                    Text(
+                                                        text = entry,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    is MessageEntity -> {
+                                        val prevMsg = groupedEntries.getOrNull(idx - 1) as? MessageEntity
+                                        val nextMsg = groupedEntries.getOrNull(idx + 1) as? MessageEntity
+                                        val isFirstInGroup = prevMsg == null ||
+                                            prevMsg.isOutgoing != entry.isOutgoing ||
+                                            prevMsg.senderId != entry.senderId ||
+                                            abs(entry.timestamp - prevMsg.timestamp) > 180_000L
+                                        val isLastInGroup = nextMsg == null ||
+                                            nextMsg.isOutgoing != entry.isOutgoing ||
+                                            nextMsg.senderId != entry.senderId ||
+                                            abs(nextMsg.timestamp - entry.timestamp) > 180_000L
+                                        val senderDisplayName = if (isGroup && !entry.isOutgoing) {
+                                            resolveGroupSenderName(entry.senderId, conversation, allConversations)
+                                        } else ""
 
-                        groupedEntries.forEachIndexed { idx, entry ->
-                            when (entry) {
-                                is String -> {
-                                    item(key = "date_hdr_${idx}_$entry") {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 8.dp),
-                                            contentAlignment = Alignment.Center
+                                        item(key = entry.messageId) {
+                                            MessageBubble(
+                                                message = entry,
+                                                currentUserId = currentUserId,
+                                                isGroup = isGroup,
+                                                senderDisplayName = senderDisplayName,
+                                                isFirstInGroup = isFirstInGroup,
+                                                isLastInGroup = isLastInGroup,
+                                                isStarred = starredMessageIds.contains(entry.messageId),
+                                                isPinned = pinnedMessageId == entry.messageId,
+                                                searchQuery = if (isSearchingChat) chatSearchQuery else "",
+                                                isActiveSearchMatch = entry.messageId == activeSearchMatchId,
+                                                isHighlightedPulse = entry.messageId == highlightedPulseMsgId,
+                                                transferState = mediaTransfers[entry.messageId],
+                                                onRetryUpload = { onRetryMessageSend(entry.messageId) },
+                                                onCancelUpload = { onCancelMediaUpload(entry.messageId) },
+                                                onDownloadMedia = { url, type, fileName ->
+                                                    onDownloadMedia(entry.messageId, url, type, fileName)
+                                                },
+                                                onImageClick = { url -> previewImageUrl = url },
+                                                onVideoClick = { url -> previewVideoUrl = url },
+                                                onLongClick = { selectedReactionMessageId = entry.messageId },
+                                                onSwipeReply = {
+                                                    editingMessage = null
+                                                    replyingToMessage = entry
+                                                },
+                                                onQuoteClick = { _, quotedExcerpt ->
+                                                    val needle = quotedExcerpt.take(28).trim()
+                                                    val target = messages.firstOrNull { cand ->
+                                                        cand.messageId != entry.messageId &&
+                                                            needle.isNotBlank() &&
+                                                            (summarizeMessageForQuote(cand).contains(needle, ignoreCase = true) ||
+                                                                cand.text.contains(needle, ignoreCase = true))
+                                                    }
+                                                    if (target != null) {
+                                                        jumpToMessage(target.messageId)
+                                                    }
+                                                },
+                                                onCallClick = { isVideoCall ->
+                                                    if (conversation != null) {
+                                                        if (isGroup) {
+                                                            val phones = conversation.memberIds.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                                                            onStartGroupCall(conversation.conversationId, callTargetName, phones, isVideoCall)
+                                                        } else {
+                                                            onStartCall(callTargetName, conversation.participantPhone, isVideoCall)
+                                                        }
+                                                    }
+                                                },
+                                                onOrderClick = onOrderClick,
+                                                onOrderNow = { prod -> productForQuickOrder = prod },
+                                                orders = orders,
+                                                products = products,
+                                                gifts = gifts,
+                                                onOpenGift = onOpenGift,
+                                                mediaAutoDownload = mediaAutoDownload,
+                                                preferredCurrency = preferredCurrency,
+                                                onCallContact = { cName, cPhone, isVid ->
+                                                    onStartCall(cName, cPhone, isVid)
+                                                },
+                                                onDocumentClick = { docMsg ->
+                                                    documentToPreview = docMsg
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (conversation?.isTyping == true) {
+                                item(key = "typing_indicator") {
+                                    Row(
+                                        modifier = Modifier
+                                            .padding(vertical = 6.dp, horizontal = 4.dp)
+                                            .fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Start
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shadowElevation = 1.dp
                                         ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                                shadowElevation = 1.dp
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                             ) {
                                                 Text(
-                                                    text = entry,
-                                                    fontSize = 11.sp,
+                                                    text = "typing",
+                                                    fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = "...",
+                                                    fontSize = 14.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                                    color = EmeraldPrimary
                                                 )
                                             }
                                         }
                                     }
                                 }
-                                is MessageEntity -> {
-                                    item(key = entry.messageId) {
-                                        MessageBubble(
-                                            message = entry,
-                                            currentUserId = currentUser?.userId ?: "usr_self_101",
-                                            onImageClick = { url -> previewImageUrl = url },
-                                            onVideoClick = { url -> previewVideoUrl = url },
-                                            onLongClick = { selectedReactionMessageId = entry.messageId },
-                                            onOrderClick = onOrderClick,
-                                            onOrderNow = { prod -> productForQuickOrder = prod },
-                                            orders = orders,
-                                            products = products,
-                                            mediaAutoDownload = mediaAutoDownload,
-                                            preferredCurrency = preferredCurrency,
-                                            onCallContact = { cName, cPhone, isVid ->
-                                                onStartCall(cName, cPhone, isVid)
-                                            },
-                                            onDocumentClick = { docMsg ->
-                                                documentToPreview = docMsg
-                                            },
-                                            onCallClick = { isVideoCall ->
-                                                if (conversation != null) {
-                                                    onStartCall(callTargetName, conversation.participantPhone, isVideoCall)
-                                                }
-                                            }
+                            }
+                        }
+
+                        // Jump-to-Bottom FloatingActionButton with Unread Badge
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !isNearBottom,
+                            enter = scaleIn() + fadeIn(),
+                            exit = scaleOut() + fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(14.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                SmallFloatingActionButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            val lastIdx = (groupedEntries.size - 1).coerceAtLeast(0)
+                                            listState.animateScrollToItem(lastIdx)
+                                            unseenNewCount = 0
+                                        }
+                                    },
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = EmeraldPrimary,
+                                    modifier = Modifier.testTag("chat_scroll_to_bottom_fab")
+                                ) {
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Scroll to bottom")
+                                }
+                                if (unseenNewCount > 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = EmeraldPrimary,
+                                        modifier = Modifier.offset(x = 2.dp, y = (-6).dp)
+                                    ) {
+                                        Text(
+                                            text = if (unseenNewCount > 99) "99+" else unseenNewCount.toString(),
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
                                 }
                             }
                         }
-
-                        if (conversation?.isTyping == true) {
-                            item(key = "typing_indicator") {
-                                Row(
-                                    modifier = Modifier
-                                        .padding(vertical = 4.dp, horizontal = 4.dp)
-                                        .fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.Start
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(topStart = 0.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp))
-                                            .background(MaterialTheme.colorScheme.surface)
-                                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = "typing",
-                                                fontSize = 14.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = "...",
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = EmeraldPrimary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 
-                // Quick Attachment Sheet Modal
+                // Expandable Attachment Sheet
                 AnimatedVisibility(
                     visible = showAttachmentSheet,
                     enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 12.dp,
-                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("chat_attachment_sheet")
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "Share Content",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(bottom = 12.dp)
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                AttachmentOptionItem(
-                                    icon = Icons.Default.InsertDriveFile,
-                                    label = "Document",
-                                    color = Color(0xFF7F66FF),
-                                    testTag = "attach_document_option"
-                                ) {
-                                    showAttachmentSheet = false
-                                    documentLauncher.launch(arrayOf("*/*"))
-                                }
-                                AttachmentOptionItem(
-                                    icon = Icons.Default.Image,
-                                    label = "Gallery",
-                                    color = Color(0xFFC2185B),
-                                    testTag = "attach_gallery_option"
-                                ) {
-                                    showAttachmentSheet = false
-                                    galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                }
-                                AttachmentOptionItem(
-                                    icon = Icons.Default.Videocam,
-                                    label = "Video",
-                                    color = Color(0xFF00897B),
-                                    testTag = "attach_video_option"
-                                ) {
-                                    showAttachmentSheet = false
-                                    videoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                }
-                                AttachmentOptionItem(
-                                    icon = Icons.Default.CameraAlt,
-                                    label = "Camera",
-                                    color = Color(0xFFD81B60),
-                                    testTag = "attach_camera_option"
-                                ) {
-                                    showAttachmentSheet = false
-                                    launchCameraWithPermission()
-                                }
+                    ChatAttachmentSheet(
+                        isGroup = isGroup,
+                        conversation = conversation,
+                        onDocumentClick = {
+                            documentLauncher.launch(arrayOf("*/*"))
+                        },
+                        onGalleryClick = {
+                            galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onVideoClick = {
+                            videoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        },
+                        onCameraClick = { launchCameraWithPermission() },
+                        onProductClick = { showProductPickerModal = true },
+                        onVoiceClick = {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                isRecordingVoiceNote = true
+                            } else {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                AttachmentOptionItem(
-                                    icon = Icons.Default.Storefront,
-                                    label = "Isoko Item",
-                                    color = GoldAccent,
-                                    testTag = "attach_product_option"
-                                ) {
-                                    showAttachmentSheet = false
-                                    showProductPickerModal = true
-                                }
-                                AttachmentOptionItem(
-                                    icon = Icons.Default.Mic,
-                                    label = "Voice Note",
-                                    color = Color(0xFFF57C00),
-                                    testTag = "attach_voice_option"
-                                ) {
-                                    showAttachmentSheet = false
-                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                        isRecordingVoiceNote = true
-                                    } else {
-                                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                }
-                                AttachmentOptionItem(
-                                    icon = Icons.Default.LocationOn,
-                                    label = "Location",
-                                    color = Color(0xFF009688),
-                                    testTag = "attach_location_option"
-                                ) {
-                                    showAttachmentSheet = false
-                                    showLocationPickerDialog = true
-                                }
-                                AttachmentOptionItem(
-                                    icon = Icons.Default.Person,
-                                    label = "Contact",
-                                    color = Color(0xFF0288D1),
-                                    testTag = "attach_contact_option"
-                                ) {
-                                    showAttachmentSheet = false
-                                    showContactPickerDialog = true
-                                }
-                            }
-                        }
-                    }
+                        },
+                        onLocationClick = { showLocationPickerDialog = true },
+                        onContactClick = { showContactPickerDialog = true },
+                        onSendGiftClick = onSendGiftClick,
+                        onDismissSheet = { showAttachmentSheet = false }
+                    )
                 }
 
-                // Interactive Emoji & Sticker Picker Panel
-                AnimatedVisibility(
-                    visible = showEmojiPicker,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
+                // Searchable Emoji, Sticker & GIF Sheet
+                AnimatedVisibility(visible = showEmojiPicker) {
                     EmojiPickerSheet(
-                        onEmojiSelected = { emoji ->
-                            textInput += emoji
-                        },
-                        onStickerSelected = { stickerLabel ->
-                            onSendMessage("🏷️ Sticker: $stickerLabel", "", "STICKER")
+                        onEmojiSelected = { emoji -> textInput += emoji },
+                        onStickerSelected = { stickerText ->
+                            onSendMessage(stickerText, "", "NONE")
                             showEmojiPicker = false
                         },
                         onDismiss = { showEmojiPicker = false }
                     )
                 }
 
-                // Bottom Input Bar or Voice Recording Bar
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 8.dp
-                ) {
-                    if (isRecordingVoiceNote) {
-                        val timerFormatted = remember(voiceTimerSeconds) {
-                            "${voiceTimerSeconds / 60}:${String.format(Locale.US, "%02d", voiceTimerSeconds % 60)}"
-                        }
-                        // Voice Note Recording Active UI Bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Mic,
-                                    contentDescription = "Recording",
-                                    tint = Color.Red,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Recording: $timerFormatted",
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.Red,
-                                    fontSize = 14.sp
-                                )
-                            }
-
-                            // Pulsing Audio Waveform
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            ) {
-                                repeat(8) { idx ->
-                                    val height = if ((voiceTimerSeconds + idx) % 2 == 0) 18.dp else 8.dp
-                                    Box(
-                                        modifier = Modifier
-                                            .width(3.dp)
-                                            .height(height)
-                                            .background(EmeraldPrimary, CircleShape)
-                                    )
-                                }
-                            }
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(
-                                    onClick = { isRecordingVoiceNote = false }
-                                ) {
-                                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
-                                }
-
-                                IconButton(
-                                    onClick = {
-                                        val duration = if (voiceTimerSeconds == 0) 4 else voiceTimerSeconds
-                                        val filePath = currentRecordedFile?.absolutePath ?: ""
-                                        try {
-                                            mediaRecorder?.stop()
-                                            mediaRecorder?.release()
-                                            mediaRecorder = null
-                                        } catch (e: Exception) {
-                                            // ignore
-                                        }
-                                        val durText = "${duration / 60}:${String.format(Locale.US, "%02d", duration % 60)}"
-                                        onSendMessage(
-                                            "🎤 Voice Note ($durText)",
-                                            filePath,
-                                            "AUDIO"
-                                        )
-                                        isRecordingVoiceNote = false
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(EmeraldPrimary)
-                                        .testTag("send_voice_note_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Send Voice Note",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        // Standard Input Bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Emoji Toggle Button
-                            IconButton(
-                                onClick = { showEmojiPicker = !showEmojiPicker },
-                                modifier = Modifier.testTag("emoji_toggle_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (showEmojiPicker) Icons.Default.Keyboard else Icons.Default.SentimentSatisfiedAlt,
-                                    contentDescription = "Emojis",
-                                    tint = if (showEmojiPicker) EmeraldPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            // Input Text Area
-                            OutlinedTextField(
-                                value = textInput,
-                                onValueChange = { textInput = it },
-                                placeholder = {
-                                    Text(
-                                        "Message...",
-                                        fontSize = 15.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                maxLines = 4,
-                                shape = RoundedCornerShape(24.dp),
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = { showAttachmentSheet = !showAttachmentSheet },
-                                            modifier = Modifier.testTag("attach_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.AttachFile,
-                                                contentDescription = "Attach",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (textInput.isBlank()) {
-                                            IconButton(
-                                                onClick = { launchCameraWithPermission() },
-                                                modifier = Modifier.testTag("camera_input_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.CameraAlt,
-                                                    contentDescription = "Camera",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = EmeraldPrimary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_input_field")
-                            )
-
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            // Send or Mic Action Button
-                            IconButton(
-                                onClick = {
-                                    if (textInput.isNotBlank()) {
-                                        onSendMessage(textInput, "", "NONE")
-                                        textInput = ""
-                                        showEmojiPicker = false
-                                    } else {
-                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                            isRecordingVoiceNote = true
-                                        } else {
-                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(EmeraldPrimary)
-                                    .testTag("send_message_button")
-                            ) {
-                                if (textInput.isNotBlank()) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Send",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Mic,
-                                        contentDescription = "Voice Note",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
+                val replyingSenderName = remember(replyingToMessage, isGroup, conversation, allConversations, callTargetName, currentUserId) {
+                    val q = replyingToMessage ?: return@remember ""
+                    when {
+                        q.isOutgoing || q.senderId == currentUserId -> "You"
+                        isGroup -> resolveGroupSenderName(q.senderId, conversation, allConversations)
+                        else -> callTargetName
                     }
                 }
+
+                // Composer Bar (Reply / Edit banners, @mentions, Quick Replies, Live Recorder)
+                ChatInputComposer(
+                    textInput = textInput,
+                    onTextChange = { textInput = it },
+                    enterToSend = enterToSend,
+                    hapticsEnabled = hapticsEnabled,
+                    showEmojiPicker = showEmojiPicker,
+                    onToggleEmojiPicker = {
+                        showAttachmentSheet = false
+                        showEmojiPicker = !showEmojiPicker
+                    },
+                    onToggleAttachmentSheet = {
+                        showEmojiPicker = false
+                        showAttachmentSheet = !showAttachmentSheet
+                    },
+                    onLaunchCamera = launchCameraWithPermission,
+                    onSendText = { sendComposedText(textInput) },
+                    onStartVoiceRecording = {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            isRecordingVoiceNote = true
+                        } else {
+                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    isBlocked = isContactBlocked,
+                    isGroup = isGroup,
+                    onUnblockClick = {
+                        contactPrefs.edit().putBoolean("blocked_$blockPrefKey", false).apply()
+                        isContactBlocked = false
+                        Toast.makeText(context, "$callTargetName unblocked", Toast.LENGTH_SHORT).show()
+                    },
+                    replyingToMessage = replyingToMessage,
+                    replyingSenderName = replyingSenderName,
+                    onCancelReply = { replyingToMessage = null },
+                    editingMessage = editingMessage,
+                    onCancelEdit = {
+                        editingMessage = null
+                        textInput = chatPrefs.getString("draft_$convIdKey", "") ?: ""
+                    },
+                    showQuickReplies = showQuickReplies,
+                    onQuickReplySelect = { phrase -> sendComposedText(phrase) },
+                    groupMentionCandidates = groupMentionCandidates,
+                    isRecordingVoiceNote = isRecordingVoiceNote,
+                    isRecordingPaused = isRecordingPaused,
+                    voiceTimerSeconds = voiceTimerSeconds,
+                    voiceAmplitudes = voiceAmplitudes,
+                    onTogglePauseRecording = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            try {
+                                if (isRecordingPaused) {
+                                    mediaRecorder?.resume()
+                                } else {
+                                    mediaRecorder?.pause()
+                                }
+                                isRecordingPaused = !isRecordingPaused
+                            } catch (_: Exception) {
+                            }
+                        } else {
+                            Toast.makeText(context, "Pause requires Android 7+", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onCancelRecording = {
+                        try {
+                            mediaRecorder?.stop()
+                            mediaRecorder?.release()
+                            mediaRecorder = null
+                        } catch (_: Exception) {
+                        }
+                        try {
+                            currentRecordedFile?.delete()
+                        } catch (_: Exception) {
+                        }
+                        isRecordingVoiceNote = false
+                    },
+                    onSendRecording = {
+                        val duration = if (voiceTimerSeconds == 0) 2 else voiceTimerSeconds
+                        val filePath = currentRecordedFile?.absolutePath ?: ""
+                        try {
+                            mediaRecorder?.stop()
+                            mediaRecorder?.release()
+                            mediaRecorder = null
+                        } catch (_: Exception) {
+                        }
+                        val durText = "${duration / 60}:${String.format(Locale.US, "%02d", duration % 60)}"
+                        onSendMessage("🎤 Voice Note ($durText)", filePath, "AUDIO")
+                        isRecordingVoiceNote = false
+                    }
+                )
             }
         }
+    }
+
+    // Clear Chat Confirmation
+    if (showClearChatConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearChatConfirmation = false },
+            modifier = Modifier.testTag("clear_chat_dialog"),
+            icon = { Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = Color.Red, modifier = Modifier.size(36.dp)) },
+            title = { Text("Clear Chat Messages?", fontWeight = FontWeight.Bold) },
+            text = { Text("Are you sure you want to clear all messages in this conversation? This action cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearChatConfirmation = false
+                        pinnedMessageId = null
+                        chatPrefs.edit().remove("pinned_msg_id_$convIdKey").apply()
+                        onClearChat()
+                        Toast.makeText(context, "Chat history cleared", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
+                    modifier = Modifier.testTag("confirm_clear_chat_button")
+                ) {
+                    Text("Clear", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearChatConfirmation = false },
+                    modifier = Modifier.testTag("cancel_clear_chat_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Delete Single Message Confirmation
+    if (messageToDelete != null) {
+        val target = messageToDelete!!
+        AlertDialog(
+            onDismissRequest = { messageToDelete = null },
+            modifier = Modifier.testTag("delete_single_message_dialog"),
+            icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(32.dp)) },
+            title = { Text("Delete Message?", fontWeight = FontWeight.Bold) },
+            text = { Text("Delete this message from the conversation?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        messageToDelete = null
+                        if (pinnedMessageId == target.messageId) {
+                            pinnedMessageId = null
+                            chatPrefs.edit().remove("pinned_msg_id_$convIdKey").apply()
+                        }
+                        onDeleteMessage(target.messageId)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_message_button")
+                ) {
+                    Text("Delete", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { messageToDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Forward Message Dialog
+    if (messageToForward != null) {
+        val fwdMsg = messageToForward!!
+        ForwardMessageDialog(
+            conversations = allConversations,
+            currentConversationId = conversation?.conversationId,
+            onForwardTo = { targetConv ->
+                messageToForward = null
+                val forwardedText = if (fwdMsg.mediaType == "NONE" && fwdMsg.text.isNotBlank()) {
+                    "↪️ Forwarded: ${parseChatMessage(fwdMsg.text).bodyText}"
+                } else {
+                    fwdMsg.text
+                }
+                onForwardMessage(targetConv.conversationId, forwardedText, fwdMsg.mediaUrl, fwdMsg.mediaType)
+                val targetName = if (targetConv.isGroup) targetConv.groupTitle.ifBlank { targetConv.participantName } else targetConv.participantName
+                Toast.makeText(context, "Forwarded to $targetName", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { messageToForward = null }
+        )
+    }
+
+    // Message Action + Reaction Dialog
+    if (selectedReactionMessageId != null) {
+        val targetMsg = messages.firstOrNull { it.messageId == selectedReactionMessageId }
+        if (targetMsg != null) {
+            val isOutgoing = targetMsg.isOutgoing || targetMsg.senderId == currentUserId || targetMsg.senderId == "usr_self_101"
+            val canEdit = isOutgoing && isPureTextMessage(targetMsg)
+            MessageActionDialog(
+                targetMsg = targetMsg,
+                currentUserId = currentUserId,
+                isStarred = starredMessageIds.contains(targetMsg.messageId),
+                isPinned = pinnedMessageId == targetMsg.messageId,
+                onReact = { emoji ->
+                    onToggleReaction(targetMsg.messageId, emoji)
+                    selectedReactionMessageId = null
+                },
+                onReply = {
+                    editingMessage = null
+                    replyingToMessage = targetMsg
+                    selectedReactionMessageId = null
+                },
+                onCopy = {
+                    val textToCopy = parseChatMessage(targetMsg.text).bodyText
+                    clipboardManager.setText(AnnotatedString(textToCopy))
+                    Toast.makeText(context, "Message copied to clipboard", Toast.LENGTH_SHORT).show()
+                    selectedReactionMessageId = null
+                },
+                onForward = {
+                    selectedReactionMessageId = null
+                    messageToForward = targetMsg
+                },
+                onTogglePin = {
+                    val nextPinned = if (pinnedMessageId == targetMsg.messageId) null else targetMsg.messageId
+                    pinnedMessageId = nextPinned
+                    if (nextPinned == null) {
+                        chatPrefs.edit().remove("pinned_msg_id_$convIdKey").apply()
+                        Toast.makeText(context, "Message unpinned", Toast.LENGTH_SHORT).show()
+                    } else {
+                        chatPrefs.edit().putString("pinned_msg_id_$convIdKey", nextPinned).apply()
+                        Toast.makeText(context, "Message pinned to chat", Toast.LENGTH_SHORT).show()
+                    }
+                    selectedReactionMessageId = null
+                },
+                onToggleStar = {
+                    val updated = starredMessageIds.toMutableSet()
+                    val added = if (updated.contains(targetMsg.messageId)) {
+                        updated.remove(targetMsg.messageId)
+                        false
+                    } else {
+                        updated.add(targetMsg.messageId)
+                        true
+                    }
+                    starredMessageIds = updated
+                    chatPrefs.edit().putStringSet("starred_msgs_$convIdKey", updated.toSet()).apply()
+                    Toast.makeText(context, if (added) "Message starred" else "Star removed", Toast.LENGTH_SHORT).show()
+                    selectedReactionMessageId = null
+                },
+                onEdit = if (canEdit) {
+                    {
+                        replyingToMessage = null
+                        editingMessage = targetMsg
+                        textInput = parseChatMessage(targetMsg.text).bodyText
+                        selectedReactionMessageId = null
+                    }
+                } else null,
+                onDelete = if (isOutgoing) {
+                    {
+                        selectedReactionMessageId = null
+                        messageToDelete = targetMsg
+                    }
+                } else null,
+                onDismiss = { selectedReactionMessageId = null }
+            )
+        }
+    }
+
+    // Media Send Preview with Caption
+    if (pendingMediaUpload != null) {
+        val upload = pendingMediaUpload!!
+        MediaSendPreviewDialog(
+            pendingMedia = upload,
+            recipientName = callTargetName,
+            onSend = { caption ->
+                val textPayload = if (caption.isNotBlank()) caption else upload.defaultTitle
+                onSendMessage(textPayload, upload.mediaUrl, upload.mediaType)
+                pendingMediaUpload = null
+            },
+            onDismiss = { pendingMediaUpload = null }
+        )
+    }
+
+    // Starred Messages Dialog
+    if (showStarredMessagesDialog) {
+        val starredList = remember(messages, starredMessageIds) {
+            messages.filter { starredMessageIds.contains(it.messageId) }
+        }
+        StarredMessagesDialog(
+            starredMessages = starredList,
+            currentUserId = currentUserId,
+            chatTitle = callTargetName,
+            onJumpToMessage = { msgId -> jumpToMessage(msgId) },
+            onUnstarMessage = { msgId ->
+                val updated = starredMessageIds.toMutableSet().apply { remove(msgId) }
+                starredMessageIds = updated
+                chatPrefs.edit().putStringSet("starred_msgs_$convIdKey", updated.toSet()).apply()
+            },
+            onDismiss = { showStarredMessagesDialog = false }
+        )
     }
 
     // Chat Wallpaper Customizer Dialog
@@ -3546,6 +1568,11 @@ fun ChatDetailScreenContent(
             onBack = { showContactInfoScreen = false },
             currentUser = currentUser,
             allConversations = allConversations,
+            products = products,
+            orders = orders,
+            gifts = gifts,
+            friendRequests = friendRequests,
+            preferredCurrency = preferredCurrency,
             onSearchChat = {
                 showContactInfoScreen = false
                 isSearchingChat = true
@@ -3561,7 +1588,35 @@ fun ChatDetailScreenContent(
             onOpenConversation = { targetId ->
                 showContactInfoScreen = false
                 onOpenConversation(targetId)
-            }
+            },
+            onTogglePin = onTogglePin,
+            onSendGiftClick = onSendGiftClick?.let { callback ->
+                { target ->
+                    showContactInfoScreen = false
+                    callback(target)
+                }
+            },
+            onOpenGift = { gift ->
+                showContactInfoScreen = false
+                onOpenGift(gift)
+            },
+            onOpenProduct = { product ->
+                showContactInfoScreen = false
+                onOrderNow(product)
+            },
+            onOrderClick = { order ->
+                showContactInfoScreen = false
+                onOrderClick(order)
+            },
+            onOpenWallpaperPicker = {
+                showContactInfoScreen = false
+                showWallpaperPicker = true
+            },
+            onSendFriendRequest = onSendFriendRequest,
+            onBlockStatusChanged = { blocked ->
+                isContactBlocked = blocked
+            },
+            onLoadContactDetails = onLoadContactDetails
         )
     }
 
@@ -3573,6 +1628,7 @@ fun ChatDetailScreenContent(
             onUpdateGroupMembers = onUpdateGroupMembers,
             onUpdateGroupDetails = onUpdateGroupDetails,
             onStartCall = onStartCall,
+            onStartGroupCall = onStartGroupCall,
             onBack = { showGroupInfoScreen = false },
             onMediaClick = { url, type ->
                 showGroupInfoScreen = false
@@ -3664,7 +1720,6 @@ fun ChatDetailScreenContent(
         )
     }
 
-    // Isoko Share Product Picker Dialog
     if (showProductPickerModal) {
         ProductShareDialog(
             products = products,
@@ -3682,7 +1737,6 @@ fun ChatDetailScreenContent(
         )
     }
 
-    // Location Share Picker Dialog
     if (showLocationPickerDialog) {
         LocationShareDialog(
             defaultRegion = defaultRegion,
@@ -3694,7 +1748,6 @@ fun ChatDetailScreenContent(
         )
     }
 
-    // Contact Share Picker Dialog
     if (showContactPickerDialog) {
         ContactShareDialog(
             conversations = allConversations,
@@ -3708,245 +1761,43 @@ fun ChatDetailScreenContent(
         )
     }
 
-    // Safe In-App Document Preview Dialog
     if (documentToPreview != null) {
+        val docMsg = documentToPreview!!
         DocumentPreviewDialog(
-            message = documentToPreview!!,
+            message = docMsg,
+            transferState = mediaTransfers[docMsg.messageId],
+            onDownload = { url, fileName ->
+                onDownloadMedia(docMsg.messageId, url, "FILE", fileName)
+            },
             onDismiss = { documentToPreview = null }
         )
     }
 
-    // Image Preview Dialog
     if (previewImageUrl != null) {
+        val imgSource = com.example.util.MediaCacheUtils.resolveLocalOrCachedFile(
+            context,
+            previewImageUrl!!,
+            mediaType = "IMAGE"
+        )?.absolutePath ?: previewImageUrl!!
         FullScreenMediaViewerDialog(
-            mediaUrl = previewImageUrl!!,
+            mediaUrl = imgSource,
             mediaType = "IMAGE",
             title = callTargetName,
             onDismiss = { previewImageUrl = null }
         )
     }
 
-    // Video Player Dialog
     if (previewVideoUrl != null) {
+        val vidSource = com.example.util.MediaCacheUtils.resolveLocalOrCachedFile(
+            context,
+            previewVideoUrl!!,
+            mediaType = "VIDEO"
+        )?.absolutePath ?: previewVideoUrl!!
         FullScreenMediaViewerDialog(
-            mediaUrl = previewVideoUrl!!,
+            mediaUrl = vidSource,
             mediaType = "VIDEO",
             title = callTargetName,
             onDismiss = { previewVideoUrl = null }
         )
     }
-
-    // Reaction Picker Dialog
-    if (selectedReactionMessageId != null) {
-        val targetMsg = messages.firstOrNull { it.messageId == selectedReactionMessageId }
-        val clipboardManager = LocalClipboardManager.current
-
-        AlertDialog(
-            onDismissRequest = { selectedReactionMessageId = null },
-            modifier = Modifier.testTag("reaction_picker_dialog"),
-            title = {
-                Text(
-                    text = "React to Message",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            },
-            text = {
-                Column {
-                    if (targetMsg != null && targetMsg.text.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp)
-                        ) {
-                            Text(
-                                text = targetMsg.text,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf("❤️", "👍", "😂", "😮", "😢", "🙏", "🔥", "👏").forEach { emoji ->
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        val msgId = selectedReactionMessageId
-                                        if (msgId != null) {
-                                            onToggleReaction(msgId, emoji)
-                                        }
-                                        selectedReactionMessageId = null
-                                    }
-                                    .testTag("reaction_emoji_$emoji")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    Text(
-                                        text = emoji,
-                                        fontSize = 20.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Row(
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (targetMsg != null && targetMsg.text.isNotBlank()) {
-                        TextButton(
-                            onClick = {
-                                clipboardManager.setText(AnnotatedString(targetMsg.text))
-                                Toast.makeText(context, "Message copied to clipboard", Toast.LENGTH_SHORT).show()
-                                selectedReactionMessageId = null
-                            }
-                        ) {
-                            Text("Copy")
-                        }
-                    }
-                    TextButton(onClick = { selectedReactionMessageId = null }) {
-                        Text("Cancel")
-                    }
-                }
-            }
-        )
-    }
 }
-
-private fun formatChatDateHeader(timestamp: Long): String {
-    val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
-    val today = Calendar.getInstance()
-    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-    return when {
-        cal.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
-            cal.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR) -> "TODAY"
-        cal.get(Calendar.YEAR) == yesterday.get(Calendar.YEAR) &&
-            cal.get(Calendar.DAY_OF_YEAR) == yesterday.get(Calendar.DAY_OF_YEAR) -> "YESTERDAY"
-        else -> SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()).format(Date(timestamp)).uppercase(Locale.getDefault())
-    }
-}
-
-@Composable
-private fun DocumentPreviewDialog(
-    message: MessageEntity,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
-    val fileName = remember(message.text, message.mediaUrl) {
-        if (message.text.isNotBlank() && !message.text.startsWith("file_")) message.text else File(message.mediaUrl).name.ifBlank { "Document" }
-    }
-    val localFile = remember(message.mediaUrl) {
-        if (message.mediaUrl.isNotBlank() && !message.mediaUrl.startsWith("http")) File(message.mediaUrl) else null
-    }
-    val fileSizeStr = remember(localFile) {
-        if (localFile != null && localFile.exists()) {
-            val kb = localFile.length() / 1024.0
-            val mb = kb / 1024.0
-            when {
-                mb >= 1.0 -> String.format(Locale.getDefault(), "%.1f MB", mb)
-                kb >= 1.0 -> String.format(Locale.getDefault(), "%.1f KB", kb)
-                else -> "${localFile.length()} Bytes"
-            }
-        } else if (message.mediaUrl.startsWith("http")) {
-            "Cloud Attachment"
-        } else {
-            "Document Attachment"
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("document_preview_dialog"),
-        icon = {
-            Surface(
-                shape = CircleShape,
-                color = Color(0xFF7F66FF).copy(alpha = 0.15f),
-                modifier = Modifier.size(48.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = Color(0xFF7F66FF), modifier = Modifier.size(26.dp))
-                }
-            }
-        },
-        title = { Text(fileName, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Size / Source: $fileSizeStr", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (message.mediaUrl.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = message.mediaUrl,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (message.mediaUrl.startsWith("http")) {
-                Button(
-                    onClick = {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(message.mediaUrl)))
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Unable to open URL externally", Toast.LENGTH_SHORT).show()
-                        }
-                        onDismiss()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-                ) {
-                    Text("Open Link")
-                }
-            } else {
-                Button(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(message.mediaUrl.ifBlank { fileName }))
-                        Toast.makeText(context, "Document reference copied", Toast.LENGTH_SHORT).show()
-                        onDismiss()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-                ) {
-                    Text("Copy Name")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        }
-    )
-}
-
-

@@ -98,6 +98,7 @@ dependencies {
   implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   implementation("io.getstream:stream-webrtc-android:1.2.1")
+  implementation("io.livekit:livekit-android:2.31.0")
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
@@ -121,6 +122,7 @@ dependencies {
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
+  testImplementation("org.json:json:20240303")
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
   testImplementation(libs.roborazzi)
